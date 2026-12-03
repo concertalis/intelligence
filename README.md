@@ -7,8 +7,8 @@ Semantic graph and application analysis engine: static facts, descriptor ingesti
 > **Status: v0.1.0, contract only.** v0.1.0 publishes the public contract in
 > [ADR 0001](docs/adr/0001-public-contract.md); no implementation ships yet, so
 > the importable package carries only its package documentation. The proposed
-> surface comes from the
-> [ecosystem specification](https://github.com/concertalis/documentation/blob/master/spec/concertalis-ecosystem-spec.md) (§12).
+> surface comes from the Concertalis ecosystem specification (§12),
+> which is maintained privately.
 
 ## Module
 
