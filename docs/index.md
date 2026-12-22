@@ -5,7 +5,7 @@ codebase, shared by every analyzer that produces it and every tool that reads
 it. It fixes the node and edge vocabulary, requires evidence on every edge, and
 validates a graph before a consumer sees it.
 
-> **Status: v0.4.0.** The library implements the vocabulary, validation,
+> **Status: v0.5.0.** The library implements the vocabulary, validation,
 > redacted content-addressed snapshots, descriptor ingestion, a Go package
 > analyzer with test selection data, bounded queries, architecture rules, checked
 > examples and a conformance package for extractors.
@@ -31,44 +31,52 @@ validates a graph before a consumer sees it.
   test files, while keeping test symbols and imports out of the production
   graph.
 - **Descriptor ingestion.** `ingest.Load` reads config, console, container,
-  http, kernel, libretto, openapi and validator descriptors into one graph,
-  keeping producer confidence and reporting a bad source without discarding the
-  good ones. It reads both the `http` graph object with `handler` and
-  `permission` nodes and declared route edges and the older array of route
-  nodes. `ingest.Merge` combines graphs deterministically and links
-  constructors and handlers to symbols and packages to declared files only
-  where the evidence is unambiguous.
+  http, kernel, libretto, openapi, staffetta and validator descriptors into one
+  graph, keeping producer confidence and reporting a bad source without
+  discarding the good ones. It reads both the `http` graph object with
+  `handler` and `permission` nodes and declared route edges and the older
+  array of route nodes. It reads the `staffetta` graph object with `message`,
+  `event`, `handler`, `DTO` and `symbol` nodes and declared `handles`,
+  `accepts`, `returns` and `publishes` edges; there are no `consumes` edges
+  yet. `ingest.Merge` combines graphs deterministically, links constructors
+  and handlers to symbols and packages to declared files only where the
+  evidence is unambiguous, and accepts the full and short spellings of one
+  `symbol:` node while keeping the shortest.
 - **Bounded queries.** `query.New` indexes a validated snapshot with its
   coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`,
   `Impact` and `AffectedTests` return items ordered by distance and node ID with
   the edge that discovered each item. Results repeat the coverage, name data the graph lacks, report depth
   and size truncation, and page with checksummed cursors bound to the snapshot,
   coverage, query and options. A route trace follows a route to its handler,
-  analyzed symbol, package, DTOs and permissions, and stops at the package.
-  Defaults are depth 3 and page size 100, with maximums of 32 and 1000 and a
-  visit cap of 10000.
+  analyzed symbol, package, DTOs and permissions, and stops at the package. A
+  message topology lists the publishers and handlers of each message or event
+  and leaves consumers empty until `consumes` edges exist. Defaults are depth
+  3 and page size 100, with maximums of 32 and 1000 and a visit cap of 10000.
 - **Architecture rules.** `rules.Parse` and `rules.LoadFile` load a YAML
   architecture document of at most 1 MiB with strict fields, validated layers,
   rules, exemptions and suppressions, required reasons and static overlap
   detection for layer patterns. `rules.Check` reports pass, violation or unknown
   per enabled rule: `layer-dependency` cites import `file:line` evidence,
   `circular-dependency` follows `injects`, `binds` and bundle `references`
-  edges, `message-handler` finds messages without a connected handler, and
-  `route-security` checks that every route declares a permission: a route with
+  edges, `message-handler` finds messages and events without a connected
+  handler, including an event with no subscriber, and `route-security` checks
+  that every route declares a permission: a route with
   an `authorizes` edge is fine, a route with a `handles` edge and no
   `authorizes` edge is a violation, and a route with neither edge is unknown
   with a reason naming an older `http` export or an anonymous handler
   (`HandlerSymbol` solves the second). A `route-security` pass means every
   route declares a permission, not that anything enforces it. A public route is
-  suppressed with a reason, which stays in the report. `global-service` and
-  `constructor-injection` stay unknown because the graph cannot prove them.
-  Suppressed findings stay in the report, unmatched suppressions become
+  suppressed with a reason, which stays in the report; any finding, including
+  an event with no subscriber, can be suppressed the same way. `global-service`
+  and `constructor-injection` stay unknown because the graph cannot prove
+  them. Suppressed findings stay in the report, unmatched suppressions become
   warnings, incomplete coverage never passes, a rule with nothing to check is
   unknown and `Report.ShouldFail` fails only for an unsuppressed violation.
 - **Checked examples.** Runnable examples in the package documentation cover
   the graph API, `analyze`, `ingest.Load`, `query.Index.Impact`,
-  `query.Index.AffectedTests`, `query.Index.RouteTrace` and `rules.Check`, and
-  run as part of the test suite.
+  `query.Index.MessageTopology`, `query.Index.AffectedTests`,
+  `query.Index.RouteTrace` and `rules.Check`, and run as part of the test
+  suite.
 
 The graph is not an LLM, an embedding index or a runtime dependency. It is Go AST
 and type information plus explicit annotations. Snapshot redaction recognizes
@@ -77,11 +85,11 @@ sharing it.
 
 ## What it does not do
 
-There is no CLI, stored index, server or incremental analysis. `staffetta` has
-no descriptor yet, so no message descriptors are ingested: `message-handler` is
-unknown and message topology is empty. `global-service` and
-`constructor-injection` are always unknown because the graph cannot prove
-them. A `route-security` pass means every route declares a permission; it does
+There is no CLI, stored index, server or incremental analysis. There are no
+`consumes` edges yet: workers will export them, so message topology lists
+publishers and handlers and leaves consumers empty until then.
+`global-service` and `constructor-injection` are always unknown because the
+graph cannot prove them. A `route-security` pass means every route declares a permission; it does
 not prove that anything enforces it. A route with neither a `handles` nor an
 `authorizes` edge is unknown unless its handler is named with
 `HandlerSymbol`. Affected tests are candidates unless coverage is complete and

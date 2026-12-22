@@ -4,6 +4,37 @@ All notable changes to Intelligence are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [0.5.0] - 2026-12-22
+
+### Added
+
+- `ingest.ComponentStaffetta` reads the `staffetta` descriptor graph object
+  (`schema_version`, `revision`, `nodes`, `edges`) with the same
+  graph-document loader and checks as `container` and `console`: schema
+  versions, node kinds, ID prefixes, spans, missing edge endpoints, duplicate
+  nodes, `null`, trailing data and the 64 MiB limit. The sibling golden fixture
+  is copied into `ingest/testdata` and compared with staffetta.
+- `ingest.Merge` treats the full `import/path.Func` symbol spelling from
+  staffetta and the analyzer's short `Func` or `Receiver.Method` spelling as
+  the same `symbol:` node, keeps the shortest name and records no conflict;
+  an unrelated name is still a conflict. Merging staffetta publishers with
+  analyzed code then yields one node per symbol.
+- A checked `query.ExampleIndex_MessageTopology` example and an end-to-end
+  test from a `staffetta` document and a small analyzed Go module through
+  `MessageTopology`, `Impact` and `message-handler`. A handler symbol reaches
+  its message and publishers, a message type reaches its messages and a shared
+  `http` route, and a declared message or event with no subscriber is reported
+  by `message-handler` and can be suppressed with a reason.
+
+### Changed
+
+- `message-handler` and the queries needed no code change for staffetta: the
+  existing `handler:` to `symbol:` linking and message topology traversal
+  answer from the declared staffetta edges. Message topology still has no
+  `consumes` edges, so consumers stay empty until the worker exports them.
+- The staffetta message descriptor design is recorded as a dated, proposed
+  amendment to [ADR 0002](docs/adr/0002-ingestion-queries-and-rules.md).
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
@@ -69,7 +100,7 @@ to [Semantic Versioning](https://semver.org/).
   and linked by `references` edges to every package imported by the test
   package's `_test.go` files. Test files add no production `imports` edges or
   symbol and type nodes; with `Tests` false the output is unchanged.
-- The `query` package: `query.New` validates a snapshot graph and non-empty hash and keeps its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` answer bounded, deterministic questions with depth 3 and 100 items by default (maximums 32 and 1000, visit cap 10000). Items are ordered by distance and node ID, keep the discovering edge and repeat the coverage; route traces, message topology and affected tests add a coverage reason when the graph lacks the data they need. Opaque checksummed cursors are bound to the snapshot, coverage, query, arguments, depth and page size. There is still no CLI, staffetta exports no messages yet, and affected tests are candidates unless coverage is complete and every test in the graph is selected.
+- The `query` package: `query.New` validates a snapshot graph and non-empty hash and keeps its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` answer bounded, deterministic questions with depth 3 and 100 items by default (maximums 32 and 1000, visit cap 10000). Items are ordered by distance and node ID, keep the discovering edge and repeat the coverage; route traces, message topology and affected tests add a coverage reason when the graph lacks the data they need. Opaque checksummed cursors are bound to the snapshot, coverage, query, arguments, depth and page size. There is still no CLI, and affected tests are candidates unless coverage is complete and every test in the graph is selected.
 - The `rules` package: `Parse` and `LoadFile` read a YAML architecture
   document of at most 1 MiB with strict fields, validated layers, rules,
   exemptions and suppressions, required reasons, and static detection of

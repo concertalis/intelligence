@@ -125,6 +125,47 @@ func ExampleIndex_RouteTrace() {
 	// coverage complete: true
 }
 
+func ExampleIndex_MessageTopology() {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			exampleNode("message:users.create", intelligence.NodeMessage, "users.create"),
+			exampleNode("handler:example.com/shop/users.CreateUser", intelligence.NodeHandler, "example.com/shop/users.CreateUser"),
+			exampleNode("symbol:example.com/shop/users.PublishUserCreated", intelligence.NodeSymbol, "PublishUserCreated"),
+			exampleNode("dto:users.CreateUser", intelligence.NodeDTO, "users.CreateUser"),
+		},
+		Edges: []intelligence.Edge{
+			exampleEdge("message:users.create", intelligence.EdgeHandles, "handler:example.com/shop/users.CreateUser", "users/bus.go:12 registers users.create v1"),
+			exampleEdge("message:users.create", intelligence.EdgeAccepts, "dto:users.CreateUser", "users/bus.go:12 registers users.create v1"),
+			exampleEdge("symbol:example.com/shop/users.PublishUserCreated", intelligence.EdgePublishes, "message:users.create", "users/bus.go:14 registers users.create v1"),
+		},
+	}
+	index, err := query.New(exampleSnapshot(graph), query.Coverage{Complete: true})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	topology, err := index.MessageTopology(query.Options{})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, entry := range topology.Messages {
+		fmt.Println("message:", entry.Message.ID)
+		for _, item := range entry.Publishers {
+			fmt.Println("publisher:", item.Node.ID)
+		}
+		for _, item := range entry.Handlers {
+			fmt.Println("handler:", item.Node.ID)
+		}
+		fmt.Println("consumers:", len(entry.Consumers))
+	}
+	// Output:
+	// message: message:users.create
+	// publisher: symbol:example.com/shop/users.PublishUserCreated
+	// handler: handler:example.com/shop/users.CreateUser
+	// consumers: 0
+}
+
 func ExampleIndex_AffectedTests() {
 	graph := intelligence.Graph{
 		Nodes: []intelligence.Node{

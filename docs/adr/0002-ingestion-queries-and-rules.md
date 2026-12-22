@@ -70,7 +70,7 @@ Each format is decoded with private structs matching the component's wire shape:
 
 | Component | Shape | Span field | Notes |
 |---|---|---|---|
-| `container`, `console` | object with `nodes` and `edges` | `source_span` | closest to the graph |
+| `container`, `console`, `staffetta` | object with `nodes` and `edges` | `source_span` | closest to the graph; staffetta also carries a `revision` |
 | `config`, `kernel` | array of nodes | `source_span` | extra fields; kernel has `requires` |
 | `http`, `openapi` | array of nodes | `source` | openapi may have an empty source |
 | `validator` | one object | `source` | no `name`; use the part of the ID after the colon |
@@ -99,8 +99,10 @@ Reading rules:
   `schema_version`, the span field, `module_version` and `revision`. A
   libretto `module` field and every per-node evidence field have no graph slot
   and are dropped.
-- `staffetta` is omitted: it is still an empty skeleton with no descriptor
-  package.
+- `staffetta` writes the graph object with a `revision` field and
+  `source_span` on each node. Its `symbol:` publisher nodes may use the full
+  `import/path.Func` spelling while the analyzer writes the short name; see
+  the proposed amendment below.
 
 **Confidence is kept from the producer.** Libretto writes `verified static`
 because its compiler checked the relationship, and ADR 0001 says a confidence
@@ -396,10 +398,11 @@ fields that make a query weaker are listed in the review results.
   call, so a cursor cannot silently answer a different question.
 - Architecture rules can distinguish pass, violation and unknown, so an
   incomplete graph is visible instead of falsely green.
-- Libretto's verified-static edges keep their confidence. `staffetta`
-  messages, global services and constructor injection remain explicitly
-  incomplete until their producers export more; `http` routes now carry
-  handler, DTO and permission nodes and their declared edges.
+- Libretto's verified-static edges keep their confidence. Global services and
+  constructor injection remain explicitly incomplete until their producers
+  export more; `http` routes carry handler, DTO and permission nodes with
+  their declared edges, and `staffetta` messages and events carry declared
+  handler, DTO and publisher edges but no `consumes` edges yet.
 
 ## Amendments
 

@@ -8,7 +8,7 @@ package analyzer.
 
 ## Status
 
-v0.4.0 implements the graph library, descriptor ingestion, bounded queries and
+v0.5.0 implements the graph library, descriptor ingestion, bounded queries and
 architecture rules:
 
 - **Vocabulary and validation.** The twenty-six node kinds, twenty edge kinds,
@@ -18,14 +18,18 @@ architecture rules:
   orders nodes and edges canonically, records the analysis target and returns a
   SHA-256 content hash. The input graph is not modified.
 - **Descriptor ingestion.** `ingest.Load` reads the descriptors of config,
-  console, container, http, kernel, libretto, openapi and validator into one
-  graph, keeping producer confidence and reporting a bad source without
-  discarding the good ones. It reads both the `http` graph object with
+  console, container, http, kernel, libretto, openapi, staffetta and validator
+  into one graph, keeping producer confidence and reporting a bad source
+  without discarding the good ones. It reads both the `http` graph object with
   `handler` and `permission` nodes and declared route edges and the older
-  array of route nodes. `ingest.Merge` combines graphs with deterministic
-  conflict winners and adds declared constructor-to-symbol and
-  handler-to-symbol references and inferred package-declaration links only
-  where the evidence is unambiguous.
+  array of route nodes. It reads the `staffetta` graph object with `message`,
+  `event`, `handler`, `DTO` and `symbol` nodes and declared `handles`,
+  `accepts`, `returns` and `publishes` edges; there are no `consumes` edges
+  yet. `ingest.Merge` combines graphs with deterministic conflict winners and
+  adds declared constructor-to-symbol and handler-to-symbol references and
+  inferred package-declaration links only where the evidence is unambiguous.
+  It also accepts the full and short spellings of one `symbol:` node without
+  a name conflict, keeping the shortest.
 - **Go package analysis.** `analyze.Analyze` extracts package, symbol and type
   nodes with source spans and `declares` and `imports` edges, and reports
   missing packages as explicit partial-analysis errors. Setting `Tests` on the
@@ -45,9 +49,9 @@ architecture rules:
   suppressions without a reason. `rules.Check` reports pass, violation or
   unknown per enabled rule: `layer-dependency` follows import edges with
   `file:line` evidence, `circular-dependency` follows `injects`, `binds` and
-  bundle `references` edges, `message-handler` finds messages without a
-  connected handler, and `route-security` checks that every route declares a
-  permission: a route with an `authorizes` edge is fine, a route with a
+  bundle `references` edges, `message-handler` finds messages and events
+  without a connected handler, including an event with no subscriber, and
+  `route-security` checks that every route declares a permission: a route with an `authorizes` edge is fine, a route with a
   `handles` edge and no `authorizes` edge is a violation, and a route with
   neither edge is unknown with a reason naming an older `http` export or an
   anonymous handler (`HandlerSymbol` solves the second). A
@@ -56,11 +60,14 @@ architecture rules:
   unknown because the graph cannot prove them. Suppressed findings stay in the
   report, unmatched suppressions become warnings, incomplete coverage never
   passes, a rule with nothing to check is unknown and `Report.ShouldFail`
-  fails only for an unsuppressed violation.
+  fails only for an unsuppressed violation. Message topology lists the
+  publishers and handlers connected to each `staffetta` message or event and
+  leaves consumers empty until `consumes` edges exist.
 - **Conformance checks and examples.** The importable `conformance` package
   checks a graph produced by an extractor, and checked examples run as tests
   for the graph API, `analyze`, `ingest.Load`, `query.Index.Impact`,
-  `query.Index.AffectedTests`, `query.Index.RouteTrace` and `rules.Check`.
+  `query.Index.MessageTopology`, `query.Index.AffectedTests`,
+  `query.Index.RouteTrace` and `rules.Check`.
 
 ## Usage
 
@@ -151,10 +158,10 @@ architecture:
 ## What it does not do
 
 There is no command line tool, stored index, server or incremental analysis.
-`staffetta` has no descriptor yet, so no message descriptors are ingested:
-`message-handler` is unknown and message topology is empty. `global-service`
-and `constructor-injection` are always unknown because the graph cannot prove
-them. A `route-security` pass means every route declares a permission; it does
+There are no `consumes` edges yet: workers will export them, so message
+topology lists publishers and handlers and leaves consumers empty until then.
+`global-service` and `constructor-injection` are always unknown because the
+graph cannot prove them. A `route-security` pass means every route declares a permission; it does
 not prove that anything enforces it. A route with neither a `handles` nor an
 `authorizes` edge is unknown unless its handler is named with
 `HandlerSymbol`. Affected tests are candidates unless coverage is complete and
