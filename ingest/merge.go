@@ -17,8 +17,9 @@ import (
 // Nodes with the same ID and kind are combined, with empty fields filled from
 // the other node and fixed, order-independent winners for conflicts. Edges with
 // the same key keep the strongest confidence and then the lexicographically
-// smallest evidence. Merge also adds declared constructor-to-symbol references
-// and inferred package declares edges where the evidence is unambiguous.
+// smallest evidence. Merge also adds declared constructor-to-symbol and
+// handler-to-symbol references and inferred package declares edges where the
+// evidence is unambiguous.
 func Merge(graphs ...intelligence.Graph) (Result, error) {
 	errs := make([]error, 0)
 	valid := make([]intelligence.Graph, 0, len(graphs))
@@ -256,7 +257,9 @@ func strongerEdge(candidate, current intelligence.Edge) bool {
 
 func addLinks(nodes []intelligence.Node, nodesByID map[string]intelligence.Node, edges map[string]intelligence.Edge) {
 	for _, node := range nodes {
-		if node.Kind != intelligence.NodeConstructor {
+		switch node.Kind {
+		case intelligence.NodeConstructor, intelligence.NodeHandler:
+		default:
 			continue
 		}
 		_, subject, ok := strings.Cut(node.ID, ":")
