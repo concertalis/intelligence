@@ -3,7 +3,8 @@
 - **Status:** Accepted (v0.3.0); 2026-12-22 amendment **Proposed**
 - **Date:** 2026-12-22
 - **Deciders:** Phillarmonic Software
-- **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`
+- **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`,
+  extended by the proposed 2026-12-22 amendment for v0.4.0
 - **Sources:** [ADR 0001](0001-public-contract.md), the component descriptor
   packages
 
@@ -252,9 +253,14 @@ incoming `declares` edges so a route reaches the package that declares it, and
 incoming `handles` and `authorizes` edges of the route itself. The trace stops at
 a package: following its contents or imports would bring in other routes and
 their handlers. A non-route node is an error. The route itself is the distance-0
-item with no edge. http descriptors export no handler or security edges, so a
-trace will often contain only the route and its declaring package. A route with
-no `handles` edge, or no `authorizes` edge, adds a coverage reason saying so.
+item with no edge. The `http` v0.3.0 graph exports route, handler, DTO and
+permission nodes with declared `handles`, `accepts`, `returns` and
+`authorizes` edges, so a trace reaches the handler, its analyzed symbol and
+package, the DTOs and the permissions. A route with no `handles` edge adds a
+coverage reason saying its handler is unknown; a route with neither a
+`handles` nor an `authorizes` edge also adds the missing security reason. A
+route with a `handles` edge and no `authorizes` edge declares no permission,
+which is known.
 
 **MessageTopology.** A message/event node's publishers, handlers and consumers
 are the other endpoints of connected `publishes`, `handles` and `consumes`
@@ -368,7 +374,7 @@ exempt makes `layer-dependency` `unknown`, not `pass`.
 | `global-service` | Always `unknown`: the graph does not separate package variables from constants. |
 | `constructor-injection` | Always `unknown`: the graph does not record how services are constructed. |
 | `message-handler` | A message or event node with no connected `handles` edge is a violation. When there are no message or event nodes the rule is `unknown` (there is no message descriptor yet). |
-| `route-security` | A route without an `authorizes` edge is not provable today because http descriptors do not export security edges. With routes present the rule is `unknown` and names the missing security data; with no routes it is `unknown` because there is no route descriptor. |
+| `route-security` | A route with an `authorizes` edge is fine. A route with a `handles` edge and no `authorizes` edge is a violation, with the route ID in `Package` and the route's file and line as evidence. A route with neither edge is `unknown` with a reason naming an older `http` export or an anonymous handler (`HandlerSymbol` solves the second). With no routes the rule is `unknown`. A violation and an unknown route together give `violation` with the unknown routes in `Reason`. A public route is suppressed with a reason. A pass means every route declares a permission, not that anything enforces it. |
 
 `ShouldFail` reports true when a rule is `violation` and has at least one
 finding with no suppression. Suppressed violations and `unknown` rules do not
@@ -389,9 +395,10 @@ fields that make a query weaker are listed in the review results.
   call, so a cursor cannot silently answer a different question.
 - Architecture rules can distinguish pass, violation and unknown, so an
   incomplete graph is visible instead of falsely green.
-- Libretto's verified-static edges keep their confidence, and `http` routes,
-  `staffetta` messages, global services and constructor injection remain
-  explicitly incomplete until their producers export more.
+- Libretto's verified-static edges keep their confidence. `staffetta`
+  messages, global services and constructor injection remain explicitly
+  incomplete until their producers export more; `http` routes now carry
+  handler, DTO and permission nodes and their declared edges.
 ## Amendments
 
 ### 2026-12-22 — http route graph and route security (Proposed)

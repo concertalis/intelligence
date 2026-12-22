@@ -4,6 +4,44 @@ All notable changes to Intelligence are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- `ingest.ComponentHTTP` accepts the `http` v0.3.0 graph object
+  (`schema_version`, `nodes`, `edges`) as well as the older array of route
+  nodes. Only the first non-whitespace JSON token chooses the shape. The object
+  gets the same checks as every source (schema versions, kinds, ID prefixes,
+  spans, missing endpoints, duplicate nodes, `null`, trailing data and the
+  64 MiB limit), and the older array still loads.
+- `ingest.Merge` adds a declared `references` edge from a `handler:` node to
+  a `symbol:` node with the same text after the colon, as it already does for
+  constructors. A route trace then reaches the handler's analyzed symbol and
+  package, and impact from a symbol, DTO or permission reaches the routes that
+  use it.
+- `route-security` now answers from route edges: a route with an `authorizes`
+  edge is fine; a route with a `handles` edge and no `authorizes` edge is a
+  violation with the route ID in `Package` and the route's file and line as
+  evidence; a route with neither edge is unknown with a reason naming an older
+  `http` export or an anonymous handler (`HandlerSymbol` solves the second).
+  The rule is unknown with no routes, passes only when every route is fine and
+  coverage is complete, and reports `violation` with the unknown routes in
+  `Reason` when a violation and an unknown route appear together. A public
+  route stays recorded as a suppressed finding with its reason. A pass means
+  every route declares a permission, not that anything enforces it.
+- A checked `rules.ExampleCheck_routeSecurity` example and an updated
+  `query.ExampleIndex_RouteTrace` showing the handler, symbol, package, DTOs
+  and permission reachable from a route.
+
+### Changed
+
+- `query.RouteTrace` treats a route with a `handles` edge and no
+  `authorizes` edge as declaring no permission, which is known; it no longer
+  reports missing security data there. A route with neither edge keeps the
+  missing-handler and missing-security reasons.
+- The `http` route graph, handler linking and route-security design is recorded
+  as a dated, proposed amendment to [ADR 0002](docs/adr/0002-ingestion-queries-and-rules.md).
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
@@ -23,7 +61,7 @@ to [Semantic Versioning](https://semver.org/).
   and linked by `references` edges to every package imported by the test
   package's `_test.go` files. Test files add no production `imports` edges or
   symbol and type nodes; with `Tests` false the output is unchanged.
-- The `query` package: `query.New` validates a snapshot graph and non-empty hash and keeps its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` answer bounded, deterministic questions with depth 3 and 100 items by default (maximums 32 and 1000, visit cap 10000). Items are ordered by distance and node ID, keep the discovering edge and repeat the coverage; route traces, message topology and affected tests add a coverage reason when the graph lacks the data they need. Opaque checksummed cursors are bound to the snapshot, coverage, query, arguments, depth and page size. There is still no CLI, staffetta exports no messages yet, route traces are thin because http descriptors export no handler or security edges, and affected tests are candidates unless coverage is complete and every test in the graph is selected.
+- The `query` package: `query.New` validates a snapshot graph and non-empty hash and keeps its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` answer bounded, deterministic questions with depth 3 and 100 items by default (maximums 32 and 1000, visit cap 10000). Items are ordered by distance and node ID, keep the discovering edge and repeat the coverage; route traces, message topology and affected tests add a coverage reason when the graph lacks the data they need. Opaque checksummed cursors are bound to the snapshot, coverage, query, arguments, depth and page size. There is still no CLI, staffetta exports no messages yet, and affected tests are candidates unless coverage is complete and every test in the graph is selected.
 - The `rules` package: `Parse` and `LoadFile` read a YAML architecture
   document of at most 1 MiB with strict fields, validated layers, rules,
   exemptions and suppressions, required reasons, and static detection of
@@ -31,8 +69,9 @@ to [Semantic Versioning](https://semver.org/).
   `violation` or `unknown` for the enabled rules: `layer-dependency` with
   import `file:line` evidence, `circular-dependency` through `injects` and
   `binds` edges and bundle-to-bundle `references`, `message-handler`, and the
-  always-unknown `global-service`, `constructor-injection` and
-  `route-security`. Suppressed findings stay in the report, unmatched
+  always-unknown `global-service` and `constructor-injection`;
+  `route-security` could not be checked until `http` exported route edges.
+  Suppressed findings stay in the report, unmatched
   suppressions become warnings, incomplete coverage never passes, a rule with
   nothing to check is unknown, a violation still names what was not checked, and an
   analyzed package outside every layer makes `layer-dependency` unknown.

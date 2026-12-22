@@ -75,10 +75,21 @@ func ExampleIndex_RouteTrace() {
 	graph := intelligence.Graph{
 		Nodes: []intelligence.Node{
 			exampleNode("route:users.create", intelligence.NodeRoute, "users.create"),
+			exampleNode("handler:example.com/app/internal/http.CreateUser", intelligence.NodeHandler, "CreateUser"),
+			exampleNode("symbol:example.com/app/internal/http.CreateUser", intelligence.NodeSymbol, "CreateUser"),
 			exampleNode("package:example.com/app/internal/http", intelligence.NodePackage, "http"),
+			exampleNode("dto:users.createUserRequest", intelligence.NodeDTO, "createUserRequest"),
+			exampleNode("dto:users.userResponse", intelligence.NodeDTO, "userResponse"),
+			exampleNode("permission:users.write", intelligence.NodePermission, "users.write"),
 		},
 		Edges: []intelligence.Edge{
-			exampleEdge("package:example.com/app/internal/http", intelligence.EdgeDeclares, "route:users.create", "internal/http/routes.go:12 declares users.create"),
+			exampleEdge("package:example.com/app/internal/http", intelligence.EdgeDeclares, "route:users.create", "internal/http/routes.go:12 declares route:users.create"),
+			exampleEdge("route:users.create", intelligence.EdgeHandles, "handler:example.com/app/internal/http.CreateUser", "internal/http/routes.go:12 registers users.create"),
+			exampleEdge("handler:example.com/app/internal/http.CreateUser", intelligence.EdgeReferences, "symbol:example.com/app/internal/http.CreateUser", "ingest links handler:example.com/app/internal/http.CreateUser to symbol:example.com/app/internal/http.CreateUser"),
+			exampleEdge("package:example.com/app/internal/http", intelligence.EdgeDeclares, "symbol:example.com/app/internal/http.CreateUser", "internal/http/handler.go:8 declares CreateUser"),
+			exampleEdge("route:users.create", intelligence.EdgeAccepts, "dto:users.createUserRequest", "internal/http/routes.go:12 registers users.create"),
+			exampleEdge("route:users.create", intelligence.EdgeReturns, "dto:users.userResponse", "internal/http/routes.go:12 registers users.create"),
+			exampleEdge("route:users.create", intelligence.EdgeAuthorizes, "permission:users.write", "internal/http/routes.go:12 registers users.create"),
 		},
 	}
 	index, err := query.New(exampleSnapshot(graph), query.Coverage{Complete: true})
@@ -105,10 +116,13 @@ func ExampleIndex_RouteTrace() {
 	}
 	// Output:
 	// distance 0: route:users.create
+	// distance 1: dto:users.createUserRequest via accepts route:users.create -> dto:users.createUserRequest
+	// distance 1: dto:users.userResponse via returns route:users.create -> dto:users.userResponse
+	// distance 1: handler:example.com/app/internal/http.CreateUser via handles route:users.create -> handler:example.com/app/internal/http.CreateUser
 	// distance 1: package:example.com/app/internal/http via declares package:example.com/app/internal/http -> route:users.create
-	// coverage complete: false
-	// missing: route:users.create has no handles edge, so its handler is unknown
-	// missing: route:users.create has no authorizes edge, so its security is unknown
+	// distance 1: permission:users.write via authorizes route:users.create -> permission:users.write
+	// distance 2: symbol:example.com/app/internal/http.CreateUser via references handler:example.com/app/internal/http.CreateUser -> symbol:example.com/app/internal/http.CreateUser
+	// coverage complete: true
 }
 
 func ExampleIndex_AffectedTests() {

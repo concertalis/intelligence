@@ -51,3 +51,7 @@ Affected tests that may be relevant after a change; a selection is exhaustive on
 ## Architecture rule
 
 A checked constraint over a snapshot that reports pass, violation or unknown, with evidence on every violation.
+
+## Declared permission
+
+The `authorizes` edge from a route to a permission node. A `route-security` pass means every route declares one; enforcement belongs to another component.
