@@ -1,6 +1,6 @@
 # ADR 0002: Ingestion, queries and architecture rules
 
-- **Status:** Accepted
+- **Status:** Accepted (v0.3.0); 2026-12-22 amendment **Proposed**
 - **Date:** 2026-12-22
 - **Deciders:** Phillarmonic Software
 - **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`
@@ -392,3 +392,42 @@ fields that make a query weaker are listed in the review results.
 - Libretto's verified-static edges keep their confidence, and `http` routes,
   `staffetta` messages, global services and constructor injection remain
   explicitly incomplete until their producers export more.
+## Amendments
+
+### 2026-12-22 — http route graph and route security (Proposed)
+
+This amendment is proposed for review. It builds on the v0.3.0 contract above
+and changes no other component.
+
+- **Ingestion of both http shapes.** `ingest.ComponentHTTP` accepts the
+  `http` v0.3.0 object (`schema_version`, `nodes`, `edges`) as well as the
+  v0.2.0 array of nodes. The caller still names the component; only the first
+  non-whitespace JSON token chooses the shape (`{` or `[`). Both shapes get
+  the same checks: document and node schema versions, kinds, ID prefixes,
+  spans, missing edge endpoints, duplicate nodes, `null`, trailing data and
+  the 64 MiB size limit. The v0.2.0 array still loads unchanged.
+- **Handlers link to code.** In `Merge`, a `handler:` node and a `symbol:`
+  node with the same text after the colon are the same function. `Merge` adds
+  a `references` edge from the handler to the symbol, confidence `declared`,
+  evidence naming both nodes, as it already does for constructors. The `http`
+  producer writes a route's `handles` edge and its `authorizes` edges
+  together; `intelligence` relies on that.
+- **`route-security` answers.** A route with an `authorizes` edge is fine. A
+  route with a `handles` edge and no `authorizes` edge is a violation: the
+  route declares no permission. A route with neither edge is `unknown` because
+  the data may be missing; its reason names the two possibilities, an older
+  `http` export without edges or an anonymous handler, and says
+  `HandlerSymbol` solves the second. The rule is `unknown` with no routes and
+  passes only when every route is fine and coverage is complete. A violation and
+  an unknown route can appear together; the status is then `violation` and
+  `Reason` names the routes that could not be checked. A violation finding has
+  the route ID in `Package` so it can be suppressed, and the route's file and
+  line as evidence. A public route is a suppression with a reason, which stays
+  in the report as a written record. A pass means every route declares a
+  permission; it does not prove that anything enforces it.
+- **`RouteTrace` follows the same logic.** With a `handles` edge and no
+  `authorizes` edge, the route has no declared permission and that is known,
+  so the trace does not report missing security data. With neither edge, it
+  keeps the two missing-data reasons it gives today; with only one missing edge,
+  the corresponding reason remains.
+
