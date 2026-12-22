@@ -285,13 +285,20 @@ password-, token- and key-like assignments, AWS access keys, GitHub tokens and
 `sk-` API tokens in node IDs, names, module versions, revisions, source span
 files and edge endpoints and evidence. It is deterministic and idempotent: an
 already redacted value keeps its marker and does not gain a second bracket or
-double-apply. A secret-assignment key must start at the beginning of the string
-or after a delimiter that is neither a word character nor `/`, so path and route
-segments such as `route:/token:refresh` are preserved instead of being read as
-`token:refresh`. That path-segment rule was added after review: the earlier
-word-boundary match redacted both `route:/token:refresh` and
+double-apply. Secret-assignment keys may carry underscore- or hyphen-separated
+prefixes, so `db_password=hunter2`, `DB_PASSWORD=hunter2`,
+`db_password: hunter2` and `access_token` are recognised. An `=` after a
+secret-like key is an assignment even when the key follows a slash, so
+`secrets/password=hunter2` and `https://h/x?token=hunter2` are redacted. A `:`
+inside a path segment is not an assignment: the key before `:` must start at the
+beginning of the string or after a delimiter that is neither a word character
+nor `/`, so `route:/token:refresh`, `route:POST /token:refresh`,
+`route:POST /token:revoke` and `route:POST /access_token:refresh` are preserved
+instead of merging into duplicate node IDs. The route-path rule was added after
+review: the earlier word-boundary match redacted `route:/token:refresh` and
 `route:/token:revoke` to the same ID, producing duplicate nodes and failing
-`BuildSnapshot` validation. The existing golden snapshot output is unchanged.
+`BuildSnapshot` validation; the slash-`=` and prefixed-key coverage followed in
+the second review pass. The existing golden snapshot output is unchanged.
 
 **Node metadata.** Per section 4, the schema version, source span, module
 version and revision arrive with the extractor rather than as empty fields in

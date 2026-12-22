@@ -230,6 +230,39 @@ func TestBuildSnapshotKeepsRouteIDsDistinct(t *testing.T) {
 	}
 }
 
+func TestBuildSnapshotKeepsPathRouteNodes(t *testing.T) {
+	t.Parallel()
+
+	ids := []string{
+		"route:POST /token:refresh",
+		"route:POST /token:revoke",
+		"route:POST /access_token:refresh",
+	}
+	graph := intelligence.Graph{}
+	for _, id := range ids {
+		graph.Nodes = append(graph.Nodes, intelligence.Node{ID: id, Kind: intelligence.NodeRoute, Name: id})
+	}
+	snapshot, err := intelligence.BuildSnapshot(graph, snapshotMetadata())
+	if err != nil {
+		t.Fatalf("BuildSnapshot: %v", err)
+	}
+	if problems := snapshot.Graph.Validate(); problems != nil {
+		t.Fatalf("snapshot graph does not validate: %v", problems)
+	}
+	if len(snapshot.Graph.Nodes) != len(ids) {
+		t.Fatalf("snapshot node count = %d, want %d distinct routes", len(snapshot.Graph.Nodes), len(ids))
+	}
+	seen := make(map[string]bool, len(snapshot.Graph.Nodes))
+	for _, node := range snapshot.Graph.Nodes {
+		seen[node.ID] = true
+	}
+	for _, id := range ids {
+		if !seen[id] {
+			t.Errorf("snapshot changed or lost route ID %q; nodes = %+v", id, snapshot.Graph.Nodes)
+		}
+	}
+}
+
 func TestRedactionIdempotent(t *testing.T) {
 	t.Parallel()
 
@@ -242,6 +275,12 @@ func TestRedactionIdempotent(t *testing.T) {
 		"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----",
 		"AKIAIOSFODNN7EXAMPLE",
 		"route:/token:refresh",
+		"secrets/password=hunter2",
+		"db_password=hunter2",
+		"DB_PASSWORD=hunter2",
+		"db_password: hunter2",
+		"https://h/x?token=hunter2",
+		"route:POST /access_token:refresh",
 		"token: " + intelligence.RedactionMarker,
 		`password="` + intelligence.RedactionMarker + `"`,
 	}
@@ -306,6 +345,14 @@ func TestRedactSecrets(t *testing.T) {
 	}{
 		{"password assignment", "password=hunter2", "hunter2", "password=" + intelligence.RedactionMarker},
 		{"token assignment", "token: abc123", "abc123", "token: " + intelligence.RedactionMarker},
+		{"query assignment", "https://h/x?token=hunter2", "hunter2", "https://h/x?token=" + intelligence.RedactionMarker},
+		{"path assignment", "secrets/password=hunter2", "hunter2", "secrets/password=" + intelligence.RedactionMarker},
+		{"prefixed underscore assignment", "db_password=hunter2", "hunter2", "db_password=" + intelligence.RedactionMarker},
+		{"upper prefixed assignment", "DB_PASSWORD=hunter2", "hunter2", "DB_PASSWORD=" + intelligence.RedactionMarker},
+		{"prefixed colon assignment", "db_password: hunter2", "hunter2", "db_password: " + intelligence.RedactionMarker},
+		{"token route refresh", "route:POST /token:refresh", "token:refresh", "route:POST /token:refresh"},
+		{"token route revoke", "route:POST /token:revoke", "token:revoke", "route:POST /token:revoke"},
+		{"access token route", "route:POST /access_token:refresh", "access_token:refresh", "route:POST /access_token:refresh"},
 		{"api key json", `"api_key": "super-api-key"`, "super-api-key", intelligence.RedactionMarker},
 		{"bearer header", "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload", "eyJhbGciOiJIUzI1NiJ9.payload", intelligence.RedactionMarker},
 		{"uri credentials", "postgres://user:secret-pass@db.internal:5432/app", "secret-pass", "postgres://" + intelligence.RedactionMarker + "@db.internal:5432/app"},

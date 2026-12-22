@@ -39,9 +39,12 @@ to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Snapshot redaction no longer treats path or route segments such as
-  `/token:refresh` as secret assignments, so distinct routes keep distinct node
-  IDs and `BuildSnapshot` validates. Redacting an already redacted value is a
-  no-op and does not grow or duplicate the redaction marker.
+  `/token:refresh` or `/access_token:refresh` as secret assignments, so distinct
+  routes keep distinct node IDs and `BuildSnapshot` validates. It still redacts
+  `=` assignments after a slash (`secrets/password=hunter2`) and prefixed keys
+  such as `db_password`, `DB_PASSWORD` and `db_password: hunter2`. Redacting an
+  already redacted value is a no-op and does not grow or duplicate the redaction
+  marker.
 
 ## [0.1.0] - 2026-12-03
 

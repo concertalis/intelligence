@@ -9,11 +9,25 @@ import (
 // RedactionMarker replaces a value removed from a snapshot.
 const RedactionMarker = "[REDACTED]"
 
-// secretAssign matches a key and separator followed by a value. The key must
-// start at the beginning of the string or after a delimiter that is not a word
-// character or a path separator, so route segments such as /token:refresh are
-// left alone.
-var secretAssign = regexp.MustCompile(`(?i)(^|[^/\w])(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|credentials|authorization|auth|cookie|session[_-]?secret)\b("?\s*[:=]\s*)("\[REDACTED\]"|'\[REDACTED\]'|\[REDACTED\]|"[^"]*"|'[^']*'|[^\s,;&"'\]]*)`)
+// assignmentKeyPattern matches a secret-like key, optionally prefixed by underscore- or
+// hyphen-separated segments such as db_password, DB_PASSWORD or my-api-key.
+const assignmentKeyPattern = `(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|credentials|authorization|auth|cookie|session[_-]?secret)`
+
+// assignmentValuePattern matches a value, including an already redacted one so redaction
+// stays idempotent.
+const assignmentValuePattern = `("\[REDACTED\]"|'\[REDACTED\]'|\[REDACTED\]|"[^"]*"|'[^']*'|[^\s,;&"'\]]*)`
+
+// secretAssignEquals matches an equals assignment. An equals after a
+// secret-like key is an assignment even when the key follows a slash, as in
+// secrets/password=hunter2; the delimiter may not be a word character so
+// db_password and DB_PASSWORD keep their full key.
+var secretAssignEquals = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(` + assignmentKeyPattern + `)\b(\s*=\s*)` + assignmentValuePattern)
+
+// secretAssignColon matches a colon assignment. The key must start at the
+// beginning of the string or after a delimiter that is neither a word
+// character nor a path separator, so route segments such as /token:refresh and
+// /access_token:refresh are left alone, while db_password: hunter2 matches.
+var secretAssignColon = regexp.MustCompile(`(?i)(^|[^/\w])(` + assignmentKeyPattern + `)\b("?\s*:\s*)` + assignmentValuePattern)
 
 var (
 	pemPrivateKey  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
@@ -41,8 +55,13 @@ func redactString(s string) string {
 }
 
 func redactSecretAssignments(s string) string {
-	return secretAssign.ReplaceAllStringFunc(s, func(match string) string {
-		groups := secretAssign.FindStringSubmatch(match)
+	s = redactWith(s, secretAssignEquals)
+	return redactWith(s, secretAssignColon)
+}
+
+func redactWith(s string, re *regexp.Regexp) string {
+	return re.ReplaceAllStringFunc(s, func(match string) string {
+		groups := re.FindStringSubmatch(match)
 		if len(groups) < 5 || isRedactedValue(groups[4]) {
 			return match
 		}
