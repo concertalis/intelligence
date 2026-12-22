@@ -23,6 +23,7 @@ to [Semantic Versioning](https://semver.org/).
   and linked by `references` edges to every package imported by the test
   package's `_test.go` files. Test files add no production `imports` edges or
   symbol and type nodes; with `Tests` false the output is unchanged.
+- The `query` package: `query.New` validates a snapshot graph and non-empty hash and keeps its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` answer bounded, deterministic questions with depth 3 and 100 items by default (maximums 32 and 1000, visit cap 10000). Items are ordered by distance and node ID, keep the discovering edge and repeat the coverage. Opaque checksummed cursors are bound to the snapshot, coverage, query, arguments, depth and page size. There is still no CLI, staffetta exports no messages yet, route traces are thin because http descriptors export no handler or security edges, and affected tests are candidates unless coverage is complete and every test in the graph is selected.
 
 ## [0.2.0] - 2026-12-22
 

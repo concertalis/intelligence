@@ -8,8 +8,8 @@ package analyzer.
 
 ## Status
 
-v0.2.0 implements the graph library, with descriptor ingestion added for the
-next release:
+v0.2.0 implements the graph library, with descriptor ingestion and bounded
+queries added for the next release:
 
 - **Vocabulary and validation.** The twenty-six node kinds, twenty edge kinds,
   five confidence categories and five problem kinds, with parsers, kind-derived
@@ -30,6 +30,7 @@ next release:
   without discarding the good ones. `ingest.Merge` combines graphs with
   deterministic conflict winners and adds declared constructor-to-symbol and
   inferred package-declaration links only where the evidence is unambiguous.
+- **Bounded queries (unreleased).** `query.New` indexes a validated snapshot with its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` order results by distance and node ID, carry the discovering edge, repeat the coverage and page with opaque cursors bound to the snapshot, coverage, query and options. Defaults are depth 3 and page size 100, with maximums of 32 and 1000 and a visit cap of 10000. Limits: no CLI; staffetta exports no messages yet so message topology is empty; route traces are thin because http descriptors export no handler or security edges; affected tests are candidates unless coverage is complete and every test in the graph is selected.
 - **Conformance checks and examples.** The importable `conformance` package
   checks a graph produced by an extractor, and checked examples in the package
   documentation run as tests.
@@ -73,11 +74,7 @@ func main() {
 
 ## What it does not do
 
-Queries and architecture rules are not implemented yet. It is a library only,
-with no CLI.
-
-Snapshot redaction recognizes known patterns and cannot promise to find every
-secret. Review a snapshot before sharing it.
+Architecture rules and a command line tool are not implemented yet. No message descriptors are ingested yet, route traces are thin because http descriptors export no handler or security edges, and affected tests are candidates unless the selection is exhaustive. Snapshot redaction recognizes known patterns and cannot promise to find every secret. Review a snapshot before sharing it.
 
 ## Module and dependencies
 

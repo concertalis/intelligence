@@ -7,8 +7,8 @@ validates a graph before a consumer sees it.
 
 > **Status: v0.2.0.** The library implements the vocabulary, validation,
 > redacted content-addressed snapshots, a Go package analyzer, checked examples
-> and a conformance package for extractors. Descriptor ingestion is added for
-> the next release.
+> and a conformance package for extractors. Descriptor ingestion and bounded
+> queries are added for the next release.
 
 ## What it does
 
@@ -36,6 +36,7 @@ validates a graph before a consumer sees it.
   discarding the good ones. `ingest.Merge` combines graphs deterministically
   and links constructors to symbols and packages to declared files only where
   the evidence is unambiguous.
+- **Bounded queries (unreleased).** `query.New` indexes a validated snapshot with its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` return items ordered by distance and node ID with the edge that discovered each item. Results repeat the coverage, report depth and size truncation, and page with checksummed cursors bound to the snapshot, coverage, query and options. Defaults are depth 3 and page size 100, with maximums of 32 and 1000 and a visit cap of 10000. Limits: no CLI; staffetta exports no messages yet so message topology is empty; route traces are thin because http descriptors export no handler or security edges; affected tests are candidates unless coverage is complete and every test in the graph is selected.
 
 The graph is not an LLM, an embedding index or a runtime dependency. It is Go AST
 and type information plus explicit annotations. Snapshot redaction recognizes
@@ -44,7 +45,7 @@ sharing it.
 
 ## What it does not do
 
-Queries and architecture rules are not implemented yet, and there is no CLI.
+Architecture rules are not implemented yet, and there is no CLI. No message descriptors are ingested yet, route traces are thin because http descriptors export no handler or security edges, and affected tests are candidates unless the selection is exhaustive.
 
 ## Usage
 
