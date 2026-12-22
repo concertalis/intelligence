@@ -1,10 +1,11 @@
 # ADR 0002: Ingestion, queries and architecture rules
 
-- **Status:** Accepted
+- **Status:** Accepted (v0.4.0); the 2026-12-22 staffetta amendment is **Proposed**
 - **Date:** 2026-12-22
 - **Deciders:** Phillarmonic Software
 - **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`,
-  extended by the 2026-12-22 amendment for v0.4.0
+  extended by the 2026-12-22 amendment for v0.4.0 and the proposed 2026-12-22
+  amendment for v0.5.0
 - **Sources:** [ADR 0001](0001-public-contract.md), the component descriptor
   packages
 
@@ -438,3 +439,40 @@ and changes no other component.
   so the trace does not report missing security data. With neither edge, it
   keeps the two missing-data reasons it gives today; with only one missing edge,
   the corresponding reason remains.
+
+
+### 2026-12-22 — staffetta message descriptors (Proposed)
+
+This amendment builds on the v0.4.0 contract above and changes no other
+component. It is proposed until reviewed.
+
+- **Ingestion of the staffetta export.** `ingest.ComponentStaffetta` reads the
+  `staffetta` descriptor graph object with `schema_version`, `revision`,
+  `nodes` and `edges`, using the same graph-document loader and checks as
+  `container` and `console`: document and node schema versions, node kinds,
+  ID prefixes, spans, missing edge endpoints, duplicate nodes, `null`, trailing
+  data and the 64 MiB size limit. A bad source still contributes nothing and
+  records one error.
+- **Message vocabulary.** The document emits `message`, `event`,
+  `handler`, `DTO` and `symbol` nodes and declared `handles`, `accepts`,
+  `returns` and `publishes` edges. Message versions are not part of node IDs;
+  they appear in edge evidence such as `internal/users/bus.go:12 registers
+  users.create v1`. Only message and event nodes carry a source span, and only
+  when the producer recorded an origin. Anonymous handlers still get a
+  `handler:anonymous/<message>/<number>` node; shared types, handlers and
+  publishers are one node each and repeated edges collapse to one. No
+  `consumes` edges are exported yet.
+- **No query or rule change.** `Merge` already adds a declared `references`
+  edge from a `handler:` node to the matching `symbol:` node, so an analyzed
+  handler reaches its message and that message's publishers through `Impact`.
+  A publisher is a `symbol:` node and shares its ID with the analyzed symbol.
+  A `dto:` type shared with an `http` route reaches both the route and the
+  message. `MessageTopology` lists publishers and handlers from the declared
+  edges and leaves consumers empty until workers export them.
+  `message-handler` passes when every message and event node has a connected
+  `handles` edge and coverage is complete, reports a declared message with no
+  handler, and also reports an event with no subscriber; an intentional one is
+  recorded as a suppression with a reason.
+- **Known limit.** There are no `consumes` edges until the worker handoff, so
+  message consumers stay empty and the topology does not claim any worker
+  subscription.
