@@ -31,6 +31,10 @@ to [Semantic Versioning](https://semver.org/).
   `<kind-prefix>:<subject>`, with the prefix derived from the kind literal. The
   illustration and the probe fixtures no longer spell `svc:` or `pkg:`, which the
   derivation does not produce.
+- [ADR 0001](docs/adr/0001-public-contract.md) is amended to record the public
+  API and behavior added since the v0.1.0 sketch: schema introspection,
+  confidence JSON, deterministic snapshots and redaction, extractor node
+  metadata, the `analyze` package and the module dependencies.
 
 ### Fixed
 

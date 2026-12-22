@@ -243,3 +243,88 @@ The probe compiles the sketch; its tests parse every node and edge kind, every
 confidence category, and each of the five problem kinds, plus determinism. The
 specification's §12 examples are JSON and YAML, not Go, so there is no Go example
 to amend.
+
+## Amendments
+
+### 2026-12-22 — Implementation additions for M1
+
+The work after the v0.1.0 contract sketch added types, methods and one
+subpackage to the public surface. Everything below is additive: no node kind,
+edge kind, confidence category, problem kind or previously documented identifier
+was removed or renamed.
+
+**Schema introspection.** `SchemaVersion()` reports the graph schema version as
+`contracts.SchemaVersion` (`Major: 1`), and `NodeKind.IDPrefix()` returns the
+lower-cased kind literal with spaces replaced by hyphens, as section 1
+describes. `Schema()` returns a `SchemaDocument` listing the schema version,
+every node kind with its derived ID prefix, the edge kinds, the confidence names
+and the problem kind names. The document has no maps and its slices are in fixed
+order, so its JSON is byte-stable; `testdata/schema.golden.json` fixes the
+output.
+
+**Confidence JSON.** `Confidence` now marshals as the lower-case name
+`String()` returns and unmarshals through `ParseConfidence`. An unknown
+confidence is a `ValidationError`, so a stored graph cannot silently read an
+unrecognised category.
+
+**Snapshots.** `BuildSnapshot` takes a `Graph` and `SnapshotMetadata` and returns
+a `Snapshot` with `Metadata`, a redacted canonical `Graph` and a content hash.
+Metadata records the schema version, `GOOS`, `GOARCH`, sorted unique build tags,
+and optional workspace replacements and generated files; an empty schema version
+defaults to `SchemaVersion()` and an empty target defaults to the current
+runtime. Redaction runs before validation. Nodes are ordered by ID, kind and
+name, edges by from, kind, to, confidence and evidence, and the SHA-256 hash is
+computed over the JSON encoding of the canonical metadata and graph with a
+`sha256:` prefix. The input graph is never modified. This supersedes the
+non-goal in the original v0.1.0 sketch and provides snapshot addressing ahead of
+the query index.
+
+**Redaction.** `RedactionMarker` is `"[REDACTED]"`. Snapshot redaction rewrites
+PEM private keys, `Bearer` and `Basic` credentials, URI userinfo credentials,
+password-, token- and key-like assignments, AWS access keys, GitHub tokens and
+`sk-` API tokens in node IDs, names, module versions, revisions, source span
+files and edge endpoints and evidence. It is deterministic and idempotent: an
+already redacted value keeps its marker and does not gain a second bracket or
+double-apply. A secret-assignment key must start at the beginning of the string
+or after a delimiter that is neither a word character nor `/`, so path and route
+segments such as `route:/token:refresh` are preserved instead of being read as
+`token:refresh`. That path-segment rule was added after review: the earlier
+word-boundary match redacted both `route:/token:refresh` and
+`route:/token:revoke` to the same ID, producing duplicate nodes and failing
+`BuildSnapshot` validation. The existing golden snapshot output is unchanged.
+
+**Node metadata.** Per section 4, the schema version, source span, module
+version and revision arrive with the extractor rather than as empty fields in
+v0.1.0. `Node` now carries `SchemaVersion contracts.SchemaVersion`,
+`SourceSpan contracts.SourceSpan`, `ModuleVersion string` and
+`Revision contracts.Revision`, each tagged with `omitzero` so the v0.1.0 wire
+shape stays unchanged when they are unset. A zero span or empty version still
+means unknown; these fields are populated as an extractor learns them.
+
+**The `analyze` subpackage.** `github.com/concertalis/intelligence/analyze`
+loads Go packages with `golang.org/x/tools/go/packages` and reads declarations
+through `go/types`. `Analyze(Request) (Result, error)` accepts a module
+directory, package patterns and build tags and returns a graph plus any
+per-package errors. It emits package, symbol and type nodes with
+`SchemaVersion`, source spans relative to the request directory and module
+versions where a module is known, along with `declares` and `imports` edges
+marked `VerifiedStatic` with file-and-line evidence. A package that cannot be
+loaded or type-checked is reported as a `*PackageError` in `Result.Errors`
+while the packages that did load still produce a graph; `Result.Complete()`
+reports whether the list is empty. The returned error is reserved for an invalid
+request, a failed package load or a graph that does not validate. By approved
+decision, a resolved import outside the requested pattern may keep a zero source
+span rather than loading more syntax; section 4 already defines a zero span as
+unknown, so this is explicit partial analysis rather than a fabricated location.
+
+**Container fixture cross-check.** `testdata/container-two-bindings.golden.json`
+is a copy of the container component's descriptor golden fixture. A test parses
+it with the versioned schema and checks its schema version, that every node ID
+uses the prefix derived from its kind, and that every kind, edge kind and
+confidence is accepted and the graph validates.
+
+**Dependencies.** `go.mod` now requires `github.com/concertalis/contracts` and
+`golang.org/x/tools` (with `golang.org/x/mod` and `golang.org/x/sync` indirect).
+`contracts` is the allowed ecosystem dependency from section 7; `golang.org/x/tools`
+is the Go standard tooling library `go/packages` needs, not an ecosystem
+component adapter. No `replace` directives are used.
