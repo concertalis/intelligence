@@ -594,6 +594,214 @@ architecture:
 	})
 }
 
+func routeSecurityConfig(t *testing.T, extra string) rules.Config {
+	t.Helper()
+	return mustParse(t, `
+architecture:
+  rules:
+    require_explicit_route_security: true
+`+extra)
+}
+
+func routeNode(id, file string, line uint32) intelligence.Node {
+	return intelligence.Node{
+		ID:   id,
+		Kind: intelligence.NodeRoute,
+		Name: strings.TrimPrefix(id, "route:"),
+		SourceSpan: contracts.SourceSpan{
+			File:        file,
+			StartLine:   line,
+			StartColumn: 1,
+			EndLine:     line,
+			EndColumn:   10,
+		},
+	}
+}
+
+func TestRouteSecurityPassesWithAuthorizes(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			routeNode("route:users.get", "internal/http/routes.go", 12),
+			{ID: "handler:users.get", Kind: intelligence.NodeHandler, Name: "users.get"},
+			{ID: "permission:users.read", Kind: intelligence.NodePermission, Name: "users.read"},
+		},
+		Edges: []intelligence.Edge{
+			testEdge("route:users.get", intelligence.EdgeHandles, "handler:users.get", "internal/http/routes.go:12 registers users.get"),
+			testEdge("route:users.get", intelligence.EdgeAuthorizes, "permission:users.read", "internal/http/routes.go:12 registers users.get"),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), routeSecurityConfig(t, ""), query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "route-security")
+	if result.Status != rules.StatusPass || result.Reason != "" || len(result.Findings) != 0 {
+		t.Fatalf("result = %+v, want pass with no reason or findings", result)
+	}
+	if report.ShouldFail() {
+		t.Error("ShouldFail = true for a pass")
+	}
+}
+
+func TestRouteSecurityDeclaresViolationWithoutPermission(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			routeNode("route:users.list", "internal/http/routes.go", 10),
+			{ID: "handler:users.list", Kind: intelligence.NodeHandler, Name: "users.list"},
+		},
+		Edges: []intelligence.Edge{
+			testEdge("route:users.list", intelligence.EdgeHandles, "handler:users.list", "internal/http/routes.go:10 registers users.list"),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), routeSecurityConfig(t, ""), query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "route-security")
+	if result.Status != rules.StatusViolation {
+		t.Fatalf("status = %q, want violation (reason %q)", result.Status, result.Reason)
+	}
+	if len(result.Findings) != 1 {
+		t.Fatalf("findings = %+v, want one", result.Findings)
+	}
+	finding := result.Findings[0]
+	if finding.Rule != "route-security" || finding.Severity != rules.SeverityError {
+		t.Errorf("finding = %+v", finding)
+	}
+	if finding.Package != "route:users.list" {
+		t.Errorf("finding package = %q, want route:users.list so it can be suppressed", finding.Package)
+	}
+	if len(finding.Evidence) != 1 || finding.Evidence[0] != "internal/http/routes.go:10" {
+		t.Errorf("finding evidence = %v, want internal/http/routes.go:10", finding.Evidence)
+	}
+	if !strings.Contains(finding.Message, "permission") {
+		t.Errorf("finding message = %q, want the missing declared permission explained", finding.Message)
+	}
+	if !report.ShouldFail() {
+		t.Error("ShouldFail = false for an unsuppressed violation")
+	}
+}
+
+func TestRouteSecurityUnknownWithoutEdgesExplainsHandlerSymbol(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			routeNode("route:users.list", "internal/http/routes.go", 10),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), routeSecurityConfig(t, ""), query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "route-security")
+	if result.Status != rules.StatusUnknown {
+		t.Fatalf("status = %q, want unknown when neither edge is present", result.Status)
+	}
+	for _, want := range []string{"route:users.list", "older http export", "anonymous handler", "HandlerSymbol"} {
+		if !strings.Contains(result.Reason, want) {
+			t.Errorf("reason = %q, want it to mention %q", result.Reason, want)
+		}
+	}
+	if len(result.Findings) != 0 {
+		t.Errorf("findings = %+v, want none", result.Findings)
+	}
+	if report.ShouldFail() {
+		t.Error("ShouldFail = true for an unknown route")
+	}
+}
+
+func TestRouteSecurityViolationAndUnknownTogether(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			routeNode("route:users.list", "internal/http/routes.go", 10),
+			routeNode("route:users.legacy", "internal/http/legacy.go", 20),
+			{ID: "handler:users.list", Kind: intelligence.NodeHandler, Name: "users.list"},
+		},
+		Edges: []intelligence.Edge{
+			testEdge("route:users.list", intelligence.EdgeHandles, "handler:users.list", "internal/http/routes.go:10 registers users.list"),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), routeSecurityConfig(t, ""), query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "route-security")
+	if result.Status != rules.StatusViolation {
+		t.Fatalf("status = %q, want violation when a violation and an unknown route appear together", result.Status)
+	}
+	if len(result.Findings) != 1 || result.Findings[0].Package != "route:users.list" {
+		t.Fatalf("findings = %+v, want one for route:users.list", result.Findings)
+	}
+	if !strings.Contains(result.Reason, "route:users.legacy") {
+		t.Errorf("reason = %q, want it to name route:users.legacy as unchecked", result.Reason)
+	}
+	if !strings.Contains(result.Reason, "could not be checked") {
+		t.Errorf("reason = %q, want it to say the route could not be checked", result.Reason)
+	}
+	if !report.ShouldFail() {
+		t.Error("ShouldFail = false for the violation")
+	}
+}
+
+func TestRouteSecurityPassRequiresCompleteCoverage(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			routeNode("route:users.get", "internal/http/routes.go", 12),
+			{ID: "permission:users.read", Kind: intelligence.NodePermission, Name: "users.read"},
+		},
+		Edges: []intelligence.Edge{
+			testEdge("route:users.get", intelligence.EdgeAuthorizes, "permission:users.read", "internal/http/routes.go:12 registers users.get"),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), routeSecurityConfig(t, ""), query.Coverage{Complete: false, Reasons: []string{"package example.com/app did not load"}})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "route-security")
+	if result.Status != rules.StatusUnknown {
+		t.Fatalf("status = %q, want unknown with incomplete coverage", result.Status)
+	}
+	if !strings.Contains(result.Reason, "package example.com/app did not load") {
+		t.Errorf("reason = %q, want it to repeat the coverage reason", result.Reason)
+	}
+	if len(result.Findings) != 0 {
+		t.Errorf("findings = %+v, want none", result.Findings)
+	}
+}
+
+func TestRouteSecurityPublicRouteSuppressionStaysInReport(t *testing.T) {
+	config := routeSecurityConfig(t, `
+  suppressions:
+    - {rule: route-security, package: "route:health.get", reason: "public health check"}
+`)
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			routeNode("route:health.get", "internal/http/health.go", 8),
+			{ID: "handler:health.get", Kind: intelligence.NodeHandler, Name: "health.get"},
+		},
+		Edges: []intelligence.Edge{
+			testEdge("route:health.get", intelligence.EdgeHandles, "handler:health.get", "internal/http/health.go:8 registers health.get"),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), config, query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "route-security")
+	if result.Status != rules.StatusViolation || len(result.Findings) != 1 {
+		t.Fatalf("result = %+v, want one suppressed violation kept in the report", result)
+	}
+	finding := result.Findings[0]
+	if finding.Suppression == nil || finding.Suppression.Reason != "public health check" {
+		t.Errorf("finding suppression = %+v, want the recorded reason", finding.Suppression)
+	}
+	if report.ShouldFail() {
+		t.Error("ShouldFail = true for a suppressed violation")
+	}
+	if len(report.Warnings) != 0 {
+		t.Errorf("warnings = %+v, want none for a matched suppression", report.Warnings)
+	}
+}
+
 func TestMessageHandlerRule(t *testing.T) {
 	config := mustParse(t, `
 architecture:

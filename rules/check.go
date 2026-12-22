@@ -3,6 +3,7 @@ package rules
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/concertalis/intelligence"
@@ -478,18 +479,82 @@ func checkMessageHandler(ctx *checkContext) RuleResult {
 	return makeRuleResult(ruleMessageHandler, findings, nil, ctx.coverage)
 }
 
+// checkRouteSecurity checks that every route declares a permission through an
+// authorizes edge. A route with a handles edge and no authorizes edge is a
+// violation; a route with neither edge is unknown because the data may be
+// missing from an older http export or an anonymous handler. A pass means every
+// route declares a permission; it does not prove that anything enforces it.
 func checkRouteSecurity(ctx *checkContext) RuleResult {
-	routeCount := 0
+	routes := make([]intelligence.Node, 0)
+	routeIDs := make(map[string]struct{})
 	for _, node := range ctx.graph.Nodes {
-		if node.Kind == intelligence.NodeRoute {
-			routeCount++
+		if node.Kind != intelligence.NodeRoute {
+			continue
 		}
+		routes = append(routes, node)
+		routeIDs[node.ID] = struct{}{}
 	}
-	reason := "no route nodes in the graph; no route descriptor is available"
-	if routeCount > 0 {
-		reason = "routes are present, but http descriptors do not export authorizes edges, so explicit route security cannot be proven"
+	slices.SortFunc(routes, func(left, right intelligence.Node) int {
+		return strings.Compare(left.ID, right.ID)
+	})
+	if len(routes) == 0 {
+		return makeRuleResult(
+			ruleRouteSecurity,
+			nil,
+			[]string{"no route nodes in the graph; no route descriptor is available"},
+			ctx.coverage,
+		)
 	}
-	return makeRuleResult(ruleRouteSecurity, nil, []string{reason}, ctx.coverage)
+
+	hasHandles := make(map[string]struct{})
+	hasAuthorizes := make(map[string]struct{})
+	for _, edge := range ctx.graph.Edges {
+		mark := func(id string) {
+			if _, ok := routeIDs[id]; !ok {
+				return
+			}
+			switch edge.Kind {
+			case intelligence.EdgeHandles:
+				hasHandles[id] = struct{}{}
+			case intelligence.EdgeAuthorizes:
+				hasAuthorizes[id] = struct{}{}
+			}
+		}
+		mark(edge.From)
+		mark(edge.To)
+	}
+
+	findings := make([]Finding, 0)
+	unknownReasons := make([]string, 0)
+	for _, route := range routes {
+		if _, ok := hasAuthorizes[route.ID]; ok {
+			continue
+		}
+		if _, ok := hasHandles[route.ID]; ok {
+			findings = append(findings, Finding{
+				Rule:     ruleRouteSecurity,
+				Severity: SeverityError,
+				Message:  fmt.Sprintf("route %s has a handles edge but no authorizes edge, so it declares no permission", route.ID),
+				Evidence: []string{routeSecurityEvidence(route)},
+				Package:  route.ID,
+			})
+			continue
+		}
+		unknownReasons = append(unknownReasons, fmt.Sprintf(
+			"route %s has neither a handles edge nor an authorizes edge, so its security could not be checked; the data may be missing because it comes from an older http export or from an anonymous handler (HandlerSymbol records a resolvable handler)",
+			route.ID,
+		))
+	}
+	slices.SortFunc(findings, compareFindings)
+	return makeRuleResult(ruleRouteSecurity, findings, unknownReasons, ctx.coverage)
+}
+
+func routeSecurityEvidence(route intelligence.Node) string {
+	span := route.SourceSpan
+	if span.File != "" && span.StartLine > 0 {
+		return span.File + ":" + strconv.FormatUint(uint64(span.StartLine), 10)
+	}
+	return route.ID
 }
 
 func applySuppressions(report *Report, config Config) {

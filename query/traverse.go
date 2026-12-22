@@ -176,8 +176,10 @@ func (index *Index) Dependencies(nodeID string, direction Direction, opts Option
 // reachable from it along outgoing edges and incoming declares edges. Incoming
 // handles and authorizes edges of the route itself also count. The trace stops
 // at a package, so it never enters other routes declared beside this one.
-// Coverage names a missing handler or security edge. routeID must name a route
-// node.
+// Coverage names a missing handler edge, and names missing security data only
+// when neither a handles nor an authorizes edge is present: a route with a
+// handles edge and no authorizes edge declares no permission, which is known.
+// routeID must name a route node.
 func (index *Index) RouteTrace(routeID string, opts Options) (Result, error) {
 	depth, pageSize, err := resolveOptions(opts)
 	if err != nil {
@@ -224,10 +226,11 @@ func (index *Index) RouteTrace(routeID string, opts Options) (Result, error) {
 
 func (index *Index) routeGaps(routeID string) []string {
 	var gaps []string
-	if !index.connected(routeID, intelligence.EdgeHandles) {
+	hasHandles := index.connected(routeID, intelligence.EdgeHandles)
+	if !hasHandles {
 		gaps = append(gaps, routeID+" has no handles edge, so its handler is unknown")
 	}
-	if !index.connected(routeID, intelligence.EdgeAuthorizes) {
+	if !hasHandles && !index.connected(routeID, intelligence.EdgeAuthorizes) {
 		gaps = append(gaps, routeID+" has no authorizes edge, so its security is unknown")
 	}
 	return gaps

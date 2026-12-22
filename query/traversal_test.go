@@ -563,6 +563,30 @@ func TestRouteTraceThinRouteReportsCoverageGap(t *testing.T) {
 	}
 }
 
+// TestRouteTraceDeclaredNoPermissionIsKnown checks that a route with a handles
+// edge and no authorizes edge has no declared permission, known rather than
+// missing data.
+func TestRouteTraceDeclaredNoPermissionIsKnown(t *testing.T) {
+	handles := graphEdge("route:users.list", intelligence.EdgeHandles, "handler:users.list", "internal/http/routes.go:10 registers users.list")
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			graphNode("route:users.list", intelligence.NodeRoute),
+			graphNode("handler:users.list", intelligence.NodeHandler),
+		},
+		Edges: []intelligence.Edge{handles},
+	}
+	index := mustIndex(t, buildSnapshot(t, graph, intelligence.SnapshotMetadata{}), query.Coverage{Complete: true})
+	trace, err := index.RouteTrace("route:users.list", query.Options{})
+	if err != nil {
+		t.Fatalf("RouteTrace: %v", err)
+	}
+	want := []string{"route:users.list", "handler:users.list"}
+	if got := itemIDs(trace.Items); !reflect.DeepEqual(got, want) {
+		t.Errorf("trace items = %v, want %v", got, want)
+	}
+	checkCoverage(t, "declared no permission", trace.Coverage, query.Coverage{Complete: true})
+}
+
 func TestRouteTraceExcludesSiblingRoutes(t *testing.T) {
 	graph := intelligence.Graph{
 		Nodes: []intelligence.Node{
