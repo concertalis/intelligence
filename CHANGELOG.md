@@ -6,6 +6,15 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The graph schema in the root `intelligence` package: the twenty-six node
+  kinds, twenty edge kinds, five confidence categories and five problem kinds
+  fixed by ADR 0001, with parsers, kind-derived ID prefixes, a versioned
+  `Schema` document and a byte-stable golden JSON schema.
+- A cross-check test that the container descriptor golden JSON uses only node
+  kinds, edge kinds and confidence categories this schema accepts.
+
 ### Changed
 
 - The node ID grammar is recorded in [ADR 0001](docs/adr/0001-public-contract.md):

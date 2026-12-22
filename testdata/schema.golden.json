@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "node_kinds": [
+    {
+      "kind": "package",
+      "id_prefix": "package"
+    },
+    {
+      "kind": "symbol",
+      "id_prefix": "symbol"
+    },
+    {
+      "kind": "type",
+      "id_prefix": "type"
+    },
+    {
+      "kind": "constructor",
+      "id_prefix": "constructor"
+    },
+    {
+      "kind": "service",
+      "id_prefix": "service"
+    },
+    {
+      "kind": "binding",
+      "id_prefix": "binding"
+    },
+    {
+      "kind": "bundle",
+      "id_prefix": "bundle"
+    },
+    {
+      "kind": "config key",
+      "id_prefix": "config-key"
+    },
+    {
+      "kind": "route",
+      "id_prefix": "route"
+    },
+    {
+      "kind": "DTO",
+      "id_prefix": "dto"
+    },
+    {
+      "kind": "validator",
+      "id_prefix": "validator"
+    },
+    {
+      "kind": "permission",
+      "id_prefix": "permission"
+    },
+    {
+      "kind": "repository",
+      "id_prefix": "repository"
+    },
+    {
+      "kind": "migration",
+      "id_prefix": "migration"
+    },
+    {
+      "kind": "message",
+      "id_prefix": "message"
+    },
+    {
+      "kind": "handler",
+      "id_prefix": "handler"
+    },
+    {
+      "kind": "event",
+      "id_prefix": "event"
+    },
+    {
+      "kind": "schedule",
+      "id_prefix": "schedule"
+    },
+    {
+      "kind": "workflow",
+      "id_prefix": "workflow"
+    },
+    {
+      "kind": "template",
+      "id_prefix": "template"
+    },
+    {
+      "kind": "component",
+      "id_prefix": "component"
+    },
+    {
+      "kind": "slot",
+      "id_prefix": "slot"
+    },
+    {
+      "kind": "asset",
+      "id_prefix": "asset"
+    },
+    {
+      "kind": "translation key",
+      "id_prefix": "translation-key"
+    },
+    {
+      "kind": "test",
+      "id_prefix": "test"
+    },
+    {
+      "kind": "external resource",
+      "id_prefix": "external-resource"
+    }
+  ],
+  "edge_kinds": [
+    "declares",
+    "imports",
+    "implements",
+    "binds",
+    "injects",
+    "decorates",
+    "handles",
+    "accepts",
+    "returns",
+    "validates",
+    "authorizes",
+    "publishes",
+    "consumes",
+    "persists",
+    "renders",
+    "includes",
+    "references",
+    "schedules",
+    "covers",
+    "observed-calls"
+  ],
+  "confidence_categories": [
+    "verified static",
+    "declared",
+    "observed runtime",
+    "inferred",
+    "unknown"
+  ],
+  "problem_kinds": [
+    "invalid node",
+    "duplicate node",
+    "invalid edge",
+    "missing endpoint",
+    "missing evidence"
+  ]
+}
