@@ -299,6 +299,7 @@ func hasASCIILower(s string) bool {
 // and whether it is already the redaction marker. A value may begin with
 // backslashes before a quote; its closing quote matches that quote character
 // and backslash count, so an escaped quote inside the value does not end it. A
+// value that itself ends in backslashes, such as "a\\", still ends there. A
 // quoted value with no closing quote is redacted to the end of s.
 func assignmentValueEnd(s string, start int) (int, bool) {
 	if start >= len(s) {
@@ -322,7 +323,10 @@ func assignmentValueEnd(s string, start int) (int, bool) {
 			for runStart > quoteAt+1 && s[runStart-1] == '\\' {
 				runStart--
 			}
-			if p-runStart != backslashes {
+			// Extra backslashes that form whole escaped backslashes belong to
+			// the value, so the quote still closes it: "a\\" ends in a backslash.
+			extra := p - runStart - backslashes
+			if extra < 0 || extra%(2*(backslashes+1)) != 0 {
 				continue
 			}
 			return p + 1, s[quoteAt+1:p-backslashes] == RedactionMarker
