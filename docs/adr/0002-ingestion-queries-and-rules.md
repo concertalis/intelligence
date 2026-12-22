@@ -1,0 +1,380 @@
+# ADR 0002: Ingestion, queries and architecture rules
+
+- **Status:** Proposed
+- **Date:** 2026-12-22
+- **Deciders:** Phillarmonic Software
+- **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`
+- **Sources:** [ADR 0001](0001-public-contract.md), the component descriptor
+  packages
+
+## Context
+
+ADR 0001 fixed the graph vocabulary, validation, deterministic snapshots and the
+Go analyzer. Three facts shape the next layer:
+
+- Every component writes a different descriptor format. Container and console
+  write an object with `nodes` and `edges`; config and kernel write an array of
+  nodes; http and openapi write an array of nodes with a `source` field;
+  validator writes one object; libretto writes an object with `nodes` and
+  `edges` but unprefixed IDs and a `1.0.0` schema string.
+- The analyzer and the descriptors do not meet. The analyzer emits `package`,
+  `symbol` and `type` nodes; descriptors emit routes, services, bundles and
+  other application nodes. Without a link between them, an impact question stops
+  at the first package.
+- The analyzer does not load tests, so there is nothing to select from yet.
+
+## Decision
+
+### 1. Ingestion
+
+The new `ingest` package reads descriptor documents and merges graphs without
+importing any component package.
+
+```go
+type Component string
+
+const (
+	ComponentConfig    Component = "config"
+	ComponentConsole   Component = "console"
+	ComponentContainer Component = "container"
+	ComponentHTTP      Component = "http"
+	ComponentKernel    Component = "kernel"
+	ComponentLibretto  Component = "libretto"
+	ComponentOpenAPI   Component = "openapi"
+	ComponentValidator Component = "validator"
+)
+
+type Source struct {
+	Component Component
+	Name      string // shown in errors, for example the file name
+	Data      []byte
+}
+
+type Result struct {
+	Graph  intelligence.Graph
+	Errors []error
+}
+
+func Load(sources ...Source) (Result, error)
+func Merge(graphs ...intelligence.Graph) (Result, error)
+```
+
+The caller names the component; ingestion never guesses the format from the
+content. An unknown component is an invalid call and `Load` returns an error
+without a graph. An empty `Name` is allowed and is rendered as `<unnamed>` in
+errors.
+
+Each format is decoded with private structs matching the component's wire shape:
+
+| Component | Shape | Span field | Notes |
+|---|---|---|---|
+| `container`, `console` | object with `nodes` and `edges` | `source_span` | closest to the graph |
+| `config`, `kernel` | array of nodes | `source_span` | extra fields; kernel has `requires` |
+| `http`, `openapi` | array of nodes | `source` | openapi may have an empty source |
+| `validator` | one object | `source` | no `name`; use the part of the ID after the colon |
+| `libretto` | object with `nodes` and `edges` | `span` | schema version `1.0.0`, IDs look like `libretto/card` |
+
+Reading rules:
+
+- The document schema version, where the format carries one, and every node's
+  schema version must satisfy `intelligence.SchemaVersion().Accepts`. An absent
+  or unknown version is an error naming the source.
+- Unknown fields are ignored because a minor version may add some.
+- A source larger than 64 MiB is refused. Trailing data after the JSON value is
+  refused. An unknown node kind, an ID whose prefix does not match its kind, a
+  malformed span, an edge with a missing endpoint or a duplicate node are refused.
+- A bad source contributes nothing to the result graph and appends one error
+  naming the source to `Result.Errors`. Other sources still load. The returned
+  error is only for an invalid call.
+- Libretto IDs have no kind prefix. Ingestion adds the kind prefix from each
+  node's kind: `component:libretto/card`, `slot:libretto/card.body`. Edge
+  endpoints are rewritten through the same node map. An edge whose endpoint
+  names no node is refused.
+- A validator node's `name` is the part of its ID after the first colon; a
+  validator structure has no separate name field.
+- Node fields map to the graph fields directly: `id`, `kind`, `name`,
+  `schema_version`, the span field, `module_version` and `revision`. A
+  libretto `module` field and every per-node evidence field have no graph slot
+  and are dropped.
+- `staffetta` is omitted: it is still an empty skeleton with no descriptor
+  package.
+
+**Confidence is kept from the producer.** Libretto writes `verified static`
+because its compiler checked the relationship, and ADR 0001 says a confidence
+category is never changed by a consumer. This departs from the simpler idea
+that ingested edges are always `declared`; edges created by ingestion itself
+are `declared`, or `inferred` where this ADR says so.
+
+**Extra fields.** `Node` has no slot for a default, a constraint, a role or an
+opaque flag. They are left out rather than changing the graph schema in this
+release:
+
+- config: `default`, `required`, `secret`, `reloadable`.
+- kernel: `roles`, `contributions`, `opaque`. `requires` is the one exception:
+  each requirement becomes a `references` edge from the requiring bundle to the
+  required bundle, `declared`, with evidence `file:line: <bundle> requires
+  <required>` using the requiring bundle's span. Contributions do not become
+  edges because their IDs are free text and may match no node.
+- validator: the whole `constraints` list (paths, rule, message, params,
+  groups, schema keywords and runtime-only flag).
+- libretto: `module` and the per-node `confidence`.
+- every format: the per-node `evidence` string.
+
+**Merge.** `Merge` validates each input graph; an invalid graph contributes
+nothing and appends one error to `Result.Errors`. Valid graphs are merged:
+
+- Nodes with the same ID and kind become one node. An empty field (zero
+  version, zero span, empty string) takes the other node's value.
+- Two different non-empty values are a conflict. One error per conflicting
+  field is appended, and the value kept is the fixed winner: for string fields
+  the lexicographically smaller value, and for the span and schema version the
+  lexicographically smaller canonical tuple `file:start_line:start_column:
+  end_line:end_column` and `major.minor.patch`. The result therefore does not
+  depend on input order.
+- Nodes with the same ID and different kinds cannot merge. One error is appended
+  and the node with the lexicographically smaller kind is kept.
+- Edges are keyed by `from`, `kind` and `to`, because `Graph.Validate`
+  refuses a second edge with the same ends and kind. When several facts share
+  that key, the winner is the smallest confidence value (strongest: verified
+  static before declared before observed runtime before inferred before
+  unknown), then the lexicographically smallest evidence string. This is a
+  fixed rule, not an error, so the merged graph is order-independent.
+- `dto:User` from openapi and `dto:app.User` from http may be the same type;
+  they are not guessed into one node and stay separate.
+
+**Linking.** `Merge` adds an edge only where it can prove or cite something:
+
+1. A `constructor:` and a `symbol:` node with the same text after the colon
+   name the same Go function. Add a `references` edge from the constructor to
+   the symbol, confidence `declared`, evidence naming the constructor and the
+   symbol.
+2. A non-package node whose span has a file and start line, and whose file
+   directory is the directory of exactly one analyzed package (a package node
+   with a non-zero span), gets a `declares` edge from that package node to the
+   node, confidence `inferred`, with `file:line` and the node ID as evidence.
+   When zero or several analyzed packages share the directory, no edge is
+   added. Both sides must use paths relative to the same directory; an absolute
+   path on one side and a relative path on the other does not match.
+3. `service:*app.UserService` holds a package name, not an import path. It is
+   not linked to a type node.
+
+### 2. Tests in the analyzer
+
+`analyze.Request` gains `Tests bool`. When it is false, the output is exactly
+the same as before.
+
+When `Tests` is true:
+
+- One `test` node is emitted for each `Test`, `Benchmark`, `Fuzz` and
+  `Example` function in a `_test.go` file, with ID
+  `test:<package path>.<name>`. An external test package keeps its `_test`
+  suffix in the package path, so an internal and an external test cannot
+  collide.
+- The package under test declares the node with a `declares` edge, including
+  for an external test package: `package:example.com/app` declares
+  `test:example.com/app_test.TestX`.
+- Every test has a `references` edge to every package imported by any
+  `_test.go` file of the same test package. The edge is `verified static` and
+  its evidence is the import line. It is not limited to the test's own file
+  because helpers may live in another `_test.go` file.
+- `_test.go` files emit no `imports` edges and no symbol or type nodes.
+  Architecture rules describe production code.
+- `go/packages` returns a package several times when tests load: plain, with
+  its tests, the external test package and the generated test program. Package
+  storage is keyed so that a test variant cannot overwrite the production
+  package's files, spans or symbols.
+
+### 3. Queries
+
+The new `query` package reads snapshots.
+
+```go
+type Coverage struct {
+	Complete bool
+	Reasons  []string
+}
+
+type Options struct {
+	Depth    int    // 0 -> DefaultDepth (3); maximum MaxDepth (32)
+	PageSize int    // 0 -> DefaultPageSize (100); maximum MaxPageSize (1000)
+	Cursor   string // empty starts the first page
+}
+
+type Item struct {
+	Node     intelligence.Node
+	Distance int
+	Edge     *intelligence.Edge // edge that led to the node; nil for a root
+}
+
+func New(snapshot intelligence.Snapshot, coverage Coverage) (*Index, error)
+```
+
+`New` validates the snapshot graph and requires the snapshot hash that
+`BuildSnapshot` produces. `Coverage` is copied; every query result repeats it
+unchanged.
+
+**Bounds and paging.** A negative depth or page size, or one over the maximum,
+is an error. Each query also stops after `MaxVisited = 10000` explored nodes.
+Results are ordered by distance and then by node ID. BFS visits each node once,
+so a cycle always ends. Items with equal distance and ID cannot occur.
+
+Each result has `Coverage`, `NextCursor`, `Truncated`,
+`TruncatedByDepth` and `TruncatedBySize`. `TruncatedByDepth` is set when an
+edge could lead past the depth bound. `TruncatedBySize` is set when the visit
+cap was reached or more items remain for another page; `Truncated` is either.
+A non-empty `NextCursor` fetches the next page. A cursor is opaque base64url
+text carrying the snapshot hash, the coverage, the query name, its arguments,
+depth, page size, page offset and a checksum. Using a cursor with any other
+snapshot, coverage, query or arguments is an error, not a wrong page. An
+unknown node ID is an error. A result with no items is not an error.
+
+**Methods.**
+
+| Method | Answer |
+|---|---|
+| `Overview(Options)` | counts of nodes and edges per kind, and the sorted package IDs (counts are complete; packages are paged) |
+| `Dependencies(nodeID string, direction Direction, Options)` | following outgoing edges (`Forward`) or incoming edges (`Reverse`), excluding the start node |
+| `RouteTrace(routeID string, Options)` | the route and everything reachable from it (see below) |
+| `MessageTopology(Options)` | publishers, handlers and consumers per message or event node, paged by message ID |
+| `Impact(nodeID string, Options)` | what a change to the node may affect, excluding the start node |
+| `AffectedTests(nodeID string, Options)` | candidate or exhaustive tests after a change |
+
+Each item carries a pointer to the edge that discovered it, so the reader sees
+the evidence. When two edges can discover a node at the same distance, the
+lexicographically smallest edge key (kind, then from, then to, then evidence)
+wins.
+
+**RouteTrace.** The traversal is outgoing edges in the usual direction, plus
+incoming `declares` edges so a route reaches the package that declares it.
+A non-route node is an error. The route itself is the distance-0 item with no
+edge. http descriptors export no handler or security edges, so a trace will
+often contain only the route, its declaring package and that package's contents;
+the result reports the caller's coverage, which should name that gap.
+
+**MessageTopology.** A message/event node's publishers, handlers and consumers
+are the other endpoints of connected `publishes`, `handles` and `consumes`
+edges (in either direction), each with its edge, sorted by node ID. A graph
+with no message or event nodes returns an empty result, not an error; the
+caller's coverage should name the missing message descriptors.
+
+**Impact.** Every node follows incoming edges (things that reference, inject,
+bind, return, validate, handle, authorize, declare or import it). In addition:
+
+| Changed node | Extra direction |
+|---|---|
+| `binding` | outgoing `binds` edge to the service it binds |
+| `constructor` | outgoing `returns` edge to the service it returns |
+| `package` (only when it is the start node) | outgoing `declares` edges to the package's contents |
+| `symbol` | incoming `declares` reaches its package; incoming `imports` then reaches packages importing it; `declares` is not followed forward from those reached packages |
+
+The analyzer does not record which function calls which, so a symbol's impact
+travels through its package and its importers rather than pretending to know
+call sites.
+
+**AffectedTests.** A path runs from the changed node through the Impact rules
+to an affected package, then one edge to a test: `declares` from an affected
+package to its test, or the reverse of a `references` edge from a test to an
+affected package. The depth bound covers the whole path. The result carries
+the tests ordered by distance and ID and states `Selection`: `candidate`
+unless `Coverage.Complete` is true and the full selection across all pages
+contains every `test` node in the graph, in which case it is `exhaustive`.
+Static imports cannot rule out a test that starts a program or reads a file,
+so callers treat the selection as candidates unless it is exhaustive.
+A changed package includes its own tests.
+
+### 4. Architecture rules
+
+The new `rules` package loads a YAML architecture document and checks a
+snapshot. `go.yaml.in/yaml/v3` becomes a dependency of the module, imported
+only by `rules`.
+
+```go
+type Config struct { /* architecture: layers, exempt, rules, suppressions */ }
+
+func Parse(data []byte) (Config, error)
+func LoadFile(path string) (Config, error)
+func Check(snapshot intelligence.Snapshot, config Config, coverage query.Coverage) (Report, error)
+
+type Status string // "pass", "violation", "unknown"
+type Severity string // "error", "warning"
+
+type Finding struct {
+	Rule        string
+	Severity    Severity
+	Message     string
+	Evidence    []string
+	Package     string
+	Suppression *Suppression
+}
+
+type RuleResult struct {
+	Rule     string
+	Status   Status
+	Reason   string
+	Findings []Finding
+}
+
+type Report struct {
+	Rules    []RuleResult
+	Warnings []Finding
+}
+
+func (r Report) ShouldFail() bool
+```
+
+**Loading.** The document is limited to 1 MiB. Unknown fields, unknown layers
+named in `may_depend_on`, unknown rule names, a package pattern that matches
+two layers, and an exemption or suppression without a reason are refused with
+an error. A layer may always depend on itself. A package pattern is an exact
+package path, or a path ending in `/...` which matches that package and every
+package below it. Rules not enabled in `rules` are omitted from
+`Report.Rules`.
+
+**Exemptions and suppressions.** An exempt package is removed from the layer
+checks; it is not required to belong to a layer. A suppression matches a
+finding when the rule IDs and package names match. Suppressed findings stay in
+`Report.Rules` with `Suppression` set, and do not make `ShouldFail` true. A
+suppression that matches no finding becomes a warning in `Report.Warnings`.
+For a circular-dependency finding the package field is the lexicographically
+first node ID in the cycle.
+
+**Rule results and coverage.** An enabled rule reports `pass`, `violation` or
+`unknown`. A violation finding has severity `error`. Every `unknown` has a
+non-empty reason saying what is missing. With incomplete coverage a rule may
+report a violation it found, but never `pass`: with no violation it reports
+`unknown` and repeats why coverage is incomplete. An analyzed package is a
+package node with a non-zero span; packages that were only imported are
+outside the rules. An analyzed package that belongs to no layer and is not
+exempt makes `layer-dependency` `unknown`, not `pass`.
+
+| Rule ID | Check |
+|---|---|
+| `layer-dependency` | Follow `imports` edges between packages in layers. A violation is an import from a package in layer A to one in layer B when A may not depend on B and A and B are different layers. Evidence is the import edge's file and line. |
+| `circular-dependency` | Find a cycle through `injects` and `binds` edges, and a cycle through bundle-to-bundle `references` edges (which is how kernel `requires` is ingested). Evidence is the cycle's edge evidence. Go already refuses import cycles. |
+| `global-service` | Always `unknown`: the graph does not separate package variables from constants. |
+| `constructor-injection` | Always `unknown`: the graph does not record how services are constructed. |
+| `message-handler` | A message or event node with no connected `handles` edge is a violation. When there are no message or event nodes the rule is `unknown` (there is no message descriptor yet). |
+| `route-security` | A route without an `authorizes` edge is not provable today because http descriptors do not export security edges. With routes present the rule is `unknown` and names the missing security data; with no routes it is `unknown` because there is no route descriptor. |
+
+`ShouldFail` reports true when a rule is `violation` and has at least one
+finding with no suppression. Suppressed violations and `unknown` rules do not
+make it true, but both stay visible in the report.
+
+### 5. Out of scope
+
+This release adds no command-line tool, stored index, server or incremental
+analysis, and does not change any component descriptor. Missing descriptor
+fields that make a query weaker are listed in the review results.
+
+## Consequences
+
+- Descriptors from every current component can be loaded into one graph and
+  merged with `analyze.Analyze`.
+- A merged graph is deterministic and keeps evidence for every edge.
+- Queries are bounded, pageable and bound cursors to one snapshot and one query
+  call, so a cursor cannot silently answer a different question.
+- Architecture rules can distinguish pass, violation and unknown, so an
+  incomplete graph is visible instead of falsely green.
+- Libretto's verified-static edges keep their confidence, and `http` routes,
+  `staffetta` messages, global services and constructor injection remain
+  explicitly incomplete until their producers export more.
