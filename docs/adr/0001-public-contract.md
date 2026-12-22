@@ -286,34 +286,49 @@ password-, token- and key-like assignments, AWS access keys, GitHub tokens and
 files and edge endpoints and evidence. It is deterministic and idempotent: an
 already redacted value keeps its marker and does not gain a second bracket or
 double-apply. Secret-like keys may carry leading underscores, underscore-,
-hyphen- or dot-separated prefixes, or a camelCase suffix, so `_password`,
-`__token`, `db_password`, `DB_PASSWORD`, `db.password`, `dbPassword`,
-`accessToken`, `dbPassword: hunter2` and `db_password: hunter2` are recognised,
-while `compassword=x`, `COMPASSWORD=x` and `tokenizer=x` are not. A keyword may
-also follow a capital letter or a digit when the keyword starts with a capital
-and contains a lower-case letter, so `DBPassword`, `AWSSecret`, `AWSAPIKey` and
-`db2Password` are recognised, `COMPASSWORD` is not, and `OAuth` is excluded by
-name. An `=` after a secret-like key is always an assignment, even after a
-slash, so `secrets/password=hunter2`, `a/db-password=hunter2`,
-`db.password=hunter2` and `https://h/x?token=hunter2` are redacted. A `:`
-followed by whitespace is always an assignment, even inside a path, so
-`secrets/password: hunter2` and `a/db-password: hunter2` are redacted. A `:`
-with no whitespace after it is not an assignment when the key sits inside a
-path segment: the text after the preceding `/` up to the key contains no
-whitespace, quote, `/`, `?`, `#`, `&`, `=`, `,`, `;` or `:`. That preserves
-`route:/token:refresh`, `route:POST /token:refresh`,
-`route:POST /token:revoke`, `route:POST /access_token:refresh`,
-`route:POST /my-token:refresh`, `route:POST /my-token:revoke`,
-`route:POST /refresh-token:rotate`, `route:POST /v1/user-api-key:rotate`,
-`route:POST /v1.token:refresh`, `/token:refresh`, `/access_token:refresh` and
-`/{token}:refresh` instead of merging distinct routes into duplicate node IDs,
-while `token:abc123` is still redacted. A quoted key closed by a `"` or `'`
-before `:` or `=` is an assignment with or without whitespace, with the
-camelCase rule applied, so `"secrets/password":"hunter2"`,
-`{"dbPassword":"hunter2"}`, `'token': 'hunter2'` and
-`"password" = "hunter2"` are redacted; a quoted key whose text starts with `/`
-is a route used as a map key and stays intact, so `{"/token":"POST"}` and
-`{"/my-token":"POST"}` are preserved. A camelCase key counts only at a
+hyphen-, space- or dot-separated prefixes, or a camelCase suffix, so
+`_password`, `__token`, `db_password`, `DB_PASSWORD`, `db.password`,
+`dbPassword`, `accessToken`, `dbPassword: hunter2` and
+`db_password: hunter2` are recognised, while `compassword=x`, `COMPASSWORD=x`
+and `tokenizer=x` are not. Compound keywords are listed whole, including
+`secret_key`, `secret-key`, `secretKey` and the spaced forms `secret key`,
+`api key`, `access key` and `private key`, so `"db password":"hunter2"`,
+`"Secret Key":"hunter2"`, `"api key":"hunter2"`, `"access key":"hunter2"`,
+`"private key":"hunter2"`, `secret_key=hunter2` and `secretKey=hunter2` are
+redacted. A keyword may also follow a capital letter or a digit when the
+keyword starts with a capital and contains a lower-case letter, so
+`DBPassword`, `AWSSecret`, `AWSAPIKey` and `db2Password` are recognised,
+`COMPASSWORD` is not, and `OAuth` is excluded by name. An `=` after a
+secret-like key is always an assignment, even after a slash, so
+`secrets/password=hunter2`, `a/db-password=hunter2`, `db.password=hunter2` and
+`https://h/x?token=hunter2` are redacted. A `:` followed by whitespace is always
+an assignment, even inside a path, so `secrets/password: hunter2` and
+`a/db-password: hunter2` are redacted. A `:` with no whitespace after it is not
+an assignment when the key sits inside a path segment: the text after the
+preceding `/` up to the key contains no whitespace, quote, `/`, `?`, `#`, `&`,
+`=`, `,`, `;` or `:`. That preserves `route:/token:refresh`,
+`route:POST /token:refresh`, `route:POST /token:revoke`,
+`route:POST /access_token:refresh`, `route:POST /my-token:refresh`,
+`route:POST /my-token:revoke`, `route:POST /refresh-token:rotate`,
+`route:POST /v1/user-api-key:rotate`, `route:POST /v1.token:refresh`,
+`/token:refresh`, `/access_token:refresh` and `/{token}:refresh` instead of
+merging distinct routes into duplicate node IDs, while `token:abc123` is still
+redacted. A quoted key closed by a `"`, `'` or backtick before `:` or `=` is an
+assignment with or without whitespace, with the camelCase rule applied, so
+`"secrets/password":"hunter2"`, `{"dbPassword":"hunter2"}`,
+`'token': 'hunter2'`, `"password" = "hunter2"`, `` `password`: hunter2 ``,
+`` `password`=`hunter2` `` and `"it's password": "hunter2"` are redacted. A quote
+may be preceded by backslashes (escaped JSON): the closing quote of a key must
+match the opening quote character and backslash count, so
+`{\"password\":\"hunter2\"}`, `{\"dbPassword\": \"hunter2\"}` and the
+double-escaped `{\\\"password\\\":\\\"hunter2\\\"}` are redacted. A quoted key
+whose text starts with `/` is a route used as a map key and stays intact, as
+`{"/token":"POST"}`, `{\"/token\":\"POST\"}` and `` `/token`: POST `` are
+preserved. A quoted value ends at the first matching quote that is not itself
+escaped (the closing quote matches the opening quote character and backslash
+count), so an escaped quote inside `"password":"hun\"ter2"` or
+`password="hun\"ter2"` does not end the value; if there is no closing quote the
+value is redacted to the end of the string. A camelCase key counts only at a
 lower-to-upper boundary (`dbPassword`) or after a capital letter or digit as
 described above, and only before `=`, a quoted key, or `:` plus whitespace, so
 node IDs containing Go type names such as `field:pkg.DBPassword:json` are not
@@ -321,9 +336,11 @@ changed. The route-path rule was added after review: the earlier word-boundary
 match redacted `route:/token:refresh` and `route:/token:revoke` to the same ID,
 producing duplicate nodes and failing `BuildSnapshot` validation; the second
 pass added slash-`=` and prefixed keys, the third replaced the assignment regex
-with a code check for path segments, leading underscores and camelCase, and the
-fourth added quoted keys and capital- or digit-prefixed keywords. The existing
-golden snapshot output is unchanged.
+with a code check for path segments, leading underscores and camelCase, the
+fourth added quoted keys and capital- or digit-prefixed keywords, and the fifth
+added backslash-escaped and backtick quotes, spaces and compound keywords in
+quoted keys, escaped and unterminated quoted values, and replaced the value
+regex with a small scanner. The existing golden snapshot output is unchanged.
 
 **Node metadata.** Per section 4, the schema version, source span, module
 version and revision arrive with the extractor rather than as empty fields in

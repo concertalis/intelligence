@@ -323,6 +323,29 @@ func TestRedactionIdempotent(t *testing.T) {
 		"/my-token:refresh",
 		"/v1.token:refresh",
 		"/{token}:refresh",
+		"`password`: hunter2",
+		"`password`=`hunter2`",
+		`"db password":"hunter2"`,
+		`"Secret Key":"hunter2"`,
+		`"it's password": "hunter2"`,
+		`"password":"hun\"ter2"`,
+		`password="hun\"ter2"`,
+		`{\"password\":\"hunter2\"}`,
+		`{\"dbPassword\": \"hunter2\"}`,
+		`{\\\"password\\\":\\\"hunter2\\\"}`,
+		`{\\"password\\":\\"hunter2\\"}`,
+		`{\"/token\":\"POST\"}`,
+		"`/token`: POST",
+		`"token count":"5"`,
+		`"tokenizer x":"y"`,
+		"secret_key=hunter2",
+		`"secret-key": "hunter2"`,
+		"secretKey=hunter2",
+		`"api key":"hunter2"`,
+		`"access key":"hunter2"`,
+		`"private key":"hunter2"`,
+		`"password":"hunter2`,
+		`{\"password\":\"hunter2`,
 	}
 	for _, input := range cases {
 		t.Run(input, func(t *testing.T) {
@@ -438,6 +461,27 @@ func TestRedactSecrets(t *testing.T) {
 		{"hyphenated token path refresh", "/my-token:refresh", "/my-token:refresh", "/my-token:refresh"},
 		{"dotted token path refresh", "/v1.token:refresh", "/v1.token:refresh", "/v1.token:refresh"},
 		{"braced token path refresh", "/{token}:refresh", "/{token}:refresh", "/{token}:refresh"},
+		{"escaped json password", `{\"password\":\"hunter2\"}`, "hunter2", `{\"password\":` + intelligence.RedactionMarker + `}`},
+		{"escaped json camel case password", `{\"dbPassword\": \"hunter2\"}`, "hunter2", `{\"dbPassword\": ` + intelligence.RedactionMarker + `}`},
+		{"double escaped json password", `{\\\"password\\\":\\\"hunter2\\\"}`, "hunter2", `{\\\"password\\\":` + intelligence.RedactionMarker + `}`},
+		{"backtick quoted key with colon", "`password`: hunter2", "hunter2", "`password`: " + intelligence.RedactionMarker},
+		{"backtick quoted key and value", "`password`=`hunter2`", "hunter2", "`password`=" + intelligence.RedactionMarker},
+		{"spaced key word", `"db password":"hunter2"`, "hunter2", `"db password":` + intelligence.RedactionMarker},
+		{"spaced compound secret key", `"Secret Key":"hunter2"`, "hunter2", `"Secret Key":` + intelligence.RedactionMarker},
+		{"quoted key with apostrophe", `"it's password": "hunter2"`, "hunter2", `"it's password": ` + intelligence.RedactionMarker},
+		{"escaped quote inside quoted value", `"password":"hun\"ter2"`, "ter2", `"password":` + intelligence.RedactionMarker},
+		{"escaped quote inside unquoted key value", `password="hun\"ter2"`, "ter2", `password=` + intelligence.RedactionMarker},
+		{"unterminated quoted value", `"password":"hunter2`, "hunter2", `"password":` + intelligence.RedactionMarker},
+		{"secret underscore key", "secret_key=hunter2", "hunter2", "secret_key=" + intelligence.RedactionMarker},
+		{"secret hyphen key", `"secret-key": "hunter2"`, "hunter2", `"secret-key": ` + intelligence.RedactionMarker},
+		{"secret camel key", "secretKey=hunter2", "hunter2", "secretKey=" + intelligence.RedactionMarker},
+		{"spaced api key", `"api key":"hunter2"`, "hunter2", `"api key":` + intelligence.RedactionMarker},
+		{"spaced access key", `"access key":"hunter2"`, "hunter2", `"access key":` + intelligence.RedactionMarker},
+		{"spaced private key", `"private key":"hunter2"`, "hunter2", `"private key":` + intelligence.RedactionMarker},
+		{"not an assignment escaped slash map key", `{\"/token\":\"POST\"}`, `{\"/token\":\"POST\"}`, `{\"/token\":\"POST\"}`},
+		{"not an assignment backtick slash map key", "`/token`: POST", "`/token`: POST", "`/token`: POST"},
+		{"not an assignment token count", `"token count":"5"`, `"token count":"5"`, `"token count":"5"`},
+		{"not an assignment tokenizer space", `"tokenizer x":"y"`, `"tokenizer x":"y"`, `"tokenizer x":"y"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -468,14 +512,19 @@ func TestRedactionIdempotentGenerated(t *testing.T) {
 		"password", "token", "secret", "api_key", "dbPassword", "DBPassword",
 		"AWSSecret", "AWSAPIKey", "db2Password", "OAuth", "compassword",
 		"tokenizer", "/token", "my-token", "v1.token", "{token}", "secrets/password",
+		"db password", "Secret Key", "it's password", "secret_key", "secret-key",
+		"secretKey",
 	}
 	prefixes := []string{"", "secrets/", "route:POST /", "field:pkg."}
-	quotes := []string{"", `"`, "'"}
+	quotes := []string{"", `"`, "'", "`", `\"`, `\\\"`}
 	separators := []string{"=", ":", ": ", " = "}
 	values := []string{
 		"hunter2",
 		`"hunter2"`,
 		"'hunter2'",
+		"`hunter2`",
+		`\"hunter2\"`,
+		`"hun\"ter2"`,
 		intelligence.RedactionMarker,
 		`"` + intelligence.RedactionMarker + `"`,
 	}
@@ -501,6 +550,59 @@ func TestRedactionIdempotentGenerated(t *testing.T) {
 						if second.Hash != first.Hash {
 							t.Errorf("redaction changed the hash for %q: %s != %s", input, first.Hash, second.Hash)
 						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestRedactionGeneratedSecrets(t *testing.T) {
+	t.Parallel()
+
+	const secret = "hunter2"
+	keywords := []string{
+		"authorization", "credentials", "credential", "sessionsecret",
+		"session_secret", "session-secret", "privatekey", "private_key",
+		"private-key", "accesskey", "access_key", "access-key", "apikey",
+		"api_key", "api-key", "secretkey", "secret_key", "secret-key",
+		"password", "passwd", "secret", "token", "cookie", "auth", "pwd",
+		"secret key", "api key", "access key", "private key",
+	}
+	quotes := []string{"", `"`, "'", "`"}
+	depths := []int{0, 1, 2, 3}
+	separators := []string{"=", ":", ": ", " = "}
+	fragments := make([]string, 0, len(secret)-2)
+	for i := 0; i+3 <= len(secret); i++ {
+		fragments = append(fragments, secret[i:i+3])
+	}
+	assertRedacted := func(input string) {
+		t.Helper()
+		snapshot, err := intelligence.BuildSnapshot(evidenceGraph(input), snapshotMetadata())
+		if err != nil {
+			t.Fatalf("BuildSnapshot for %q: %v", input, err)
+		}
+		evidence := snapshot.Graph.Edges[0].Evidence
+		if !strings.Contains(evidence, intelligence.RedactionMarker) {
+			t.Errorf("input %q was not redacted: evidence %q", input, evidence)
+		}
+		for _, fragment := range fragments {
+			if strings.Contains(evidence, fragment) {
+				t.Errorf("input %q leaks secret fragment %q in evidence %q", input, fragment, evidence)
+			}
+		}
+	}
+	for _, keyword := range keywords {
+		for _, quote := range quotes {
+			for _, depth := range depths {
+				if quote == "" && (depth > 0 || strings.Contains(keyword, " ")) {
+					continue
+				}
+				keyDelimiter := strings.Repeat(`\`, depth) + quote
+				for _, sep := range separators {
+					assertRedacted(keyDelimiter + keyword + keyDelimiter + sep + secret)
+					if quote != "" {
+						assertRedacted(keyDelimiter + keyword + keyDelimiter + sep + keyDelimiter + secret + keyDelimiter)
 					}
 				}
 			}

@@ -51,10 +51,22 @@ to [Semantic Versioning](https://semver.org/).
   `AWSSecret`, `AWSAPIKey`, `db2Password`) and quoted keys before `:` or `=`
   with or without whitespace (`"secrets/password":"hunter2"`,
   `{"dbPassword":"hunter2"}`, `'token': 'hunter2'`, `"password" = "hunter2"`),
-  while leaving `compassword=x`, `COMPASSWORD=x`, `tokenizer=x`, `OAuth`,
-  quoted route map keys (`{"/token":"POST"}`, `{"/my-token":"POST"}`) and
-  `field:pkg.DBPassword:json` alone. Redacting an already redacted value is a
-  no-op and does not grow or duplicate the redaction marker.
+  including double, single and backtick quotes with backslash-escaped
+  quotes (`{\"password\":\"hunter2\"}`,
+  `{\"dbPassword\": \"hunter2\"}`,
+  `{\\\"password\\\":\\\"hunter2\\\"}`, `` `password`: hunter2 ``,
+  `` `password`=`hunter2` ``), spaces and compound keywords in quoted keys
+  (`"db password":"hunter2"`, `"Secret Key":"hunter2"`,
+  `"it's password": "hunter2"`, `"api key":"hunter2"`,
+  `"access key":"hunter2"`, `"private key":"hunter2"`, `secret_key=hunter2`,
+  `"secret-key": "hunter2"`, `secretKey=hunter2`) and escaped or unterminated
+  quoted values (`"password":"hun\"ter2"`, `password="hun\"ter2"`,
+  `"password":"hunter2`), while leaving `compassword=x`, `COMPASSWORD=x`,
+  `tokenizer=x`, `OAuth`, quoted route map keys (`{"/token":"POST"}`,
+  `{\"/token\":\"POST\"}`, `` `/token`: POST ``), `"token count":"5"`,
+  `"tokenizer x":"y"` and `field:pkg.DBPassword:json` alone. Redacting an
+  already redacted value is a no-op and does not grow or duplicate the
+  redaction marker.
 
 ## [0.1.0] - 2026-12-03
 

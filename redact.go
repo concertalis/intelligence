@@ -10,15 +10,9 @@ import (
 // RedactionMarker replaces a value removed from a snapshot.
 const RedactionMarker = "[REDACTED]"
 
-// assignmentValuePattern matches a value, including an already redacted one so
-// redaction stays idempotent.
-const assignmentValuePattern = `("\[REDACTED\]"|'\[REDACTED\]'|\[REDACTED\]|"[^"]*"|'[^']*'|[^\s,;&"'\]]*)`
-
-// assignmentValueAt anchors assignmentValuePattern at the start of a value.
-var assignmentValueAt = regexp.MustCompile(`^` + assignmentValuePattern)
-
 // assignmentKeyWords are the secret-like suffixes a key may end with. Compound
-// names are listed so api_key, private-key and apikey match as a whole rather
+// names are listed so api_key, private-key, apikey, secret_key, secret-key,
+// secretKey and the spaced forms such as "secret key" match as a whole rather
 // than relying on a bare "key".
 var assignmentKeyWords = []string{
 	"authorization",
@@ -27,15 +21,22 @@ var assignmentKeyWords = []string{
 	"sessionsecret",
 	"session_secret",
 	"session-secret",
+	"secretkey",
+	"secret_key",
+	"secret-key",
+	"secret key",
 	"privatekey",
 	"private_key",
 	"private-key",
+	"private key",
 	"accesskey",
 	"access_key",
 	"access-key",
+	"access key",
 	"apikey",
 	"api_key",
 	"api-key",
+	"api key",
 	"password",
 	"passwd",
 	"secret",
@@ -72,15 +73,20 @@ func redactString(s string) string {
 
 // redactSecretAssignments redacts secret-like assignments in s. An equals sign
 // after a secret-like key is always an assignment. A quoted key, closed by a
-// double or single quote before ":" or "=", is an assignment with or without
-// whitespace, including camelCase keys, unless its text starts with "/" (a
-// route used as a map key). An unquoted colon is an assignment when followed
-// by whitespace, or when it is outside a path segment; a colon with no
-// whitespace inside a path segment, such as /token:refresh or
-// /my-token:refresh, is a route action and stays intact. A camelCase key such
-// as dbPassword only counts at a lower-to-upper boundary, or after a capital
-// letter or digit when the keyword is not all capitals, and only before "=" or
-// ":" plus whitespace, so node IDs containing Go type names are not changed.
+// double quote, single quote or backtick before ":" or "=", is an assignment
+// with or without whitespace, including camelCase keys, unless its text starts
+// with "/" (a route used as a map key). Quotes may be preceded by backslashes
+// (for example escaped JSON); the closing quote matches the opening quote and
+// its backslash count, and a space inside a quoted key is a word boundary. An
+// unquoted colon is an assignment when followed by whitespace, or when it is
+// outside a path segment; a colon with no whitespace inside a path segment,
+// such as /token:refresh or /my-token:refresh, is a route action and stays
+// intact. A camelCase key such as dbPassword only counts at a lower-to-upper
+// boundary, or after a capital letter or digit when the keyword is not all
+// capitals, and only before "=" or ":" plus whitespace, so node IDs containing
+// Go type names are not changed. A quoted value ends at the first matching
+// quote with the same backslash count, skipping escaped quotes inside it; with
+// no closing quote it is redacted to the end of s.
 func redactSecretAssignments(s string) string {
 	var replacements []redactionSpan
 	for i := 0; i < len(s); {
@@ -113,9 +119,8 @@ func redactSecretAssignments(s string) string {
 		for valueStart < len(s) && isRedactionSpace(s[valueStart]) {
 			valueStart++
 		}
-		value := assignmentValueAt.FindString(s[valueStart:])
-		valueEnd := valueStart + len(value)
-		if isRedactedValue(value) {
+		valueEnd, redacted := assignmentValueEnd(s, valueStart)
+		if redacted {
 			if valueEnd > i {
 				i = valueEnd
 			} else {
@@ -151,27 +156,48 @@ type redactionSpan struct {
 }
 
 // assignmentKeyBefore returns the key ending immediately before the separator
-// at sep. Whitespace before the separator is skipped. A closing double or
-// single quote before ":" or "=" makes the key quoted: the returned span is the
-// text between that quote and the matching opening quote, so a slash inside a
-// quoted key is kept whole. Without an opening quote the quoted span falls back
-// to the unquoted key characters before the quote. It reports false when no key
-// precedes the separator, as with the colon after a closing brace.
+// at sep. Whitespace before the separator is skipped. A closing double quote,
+// single quote or backtick before ":" or "=" makes the key quoted: the returned
+// span is the text between that quote and the matching opening quote, which
+// must be the same quote character preceded by the same number of backslashes,
+// so a slash inside a quoted key is kept whole and escaped JSON quotes are
+// recognised. Without a matching opening quote the span falls back to the
+// unquoted key characters before the closing delimiter. It reports false when
+// no key precedes the separator, as with the colon after a closing brace.
 func assignmentKeyBefore(s string, sep int) (int, int, bool, bool) {
 	end := sep
 	for end > 0 && isRedactionSpace(s[end-1]) {
 		end--
 	}
-	if end > 0 && (s[end-1] == '"' || s[end-1] == '\'') {
+	if end > 0 && isQuote(s[end-1]) {
 		quote := s[end-1]
-		quoteEnd := end - 1
-		if open := strings.LastIndexByte(s[:quoteEnd], quote); open >= 0 {
-			if quoteEnd <= open+1 {
+		tokenStart := end - 1
+		backslashes := 0
+		for tokenStart > 0 && s[tokenStart-1] == '\\' {
+			tokenStart--
+			backslashes++
+		}
+		openQuote := -1
+		for p := tokenStart - 1; p >= 0; p-- {
+			if s[p] != quote {
+				continue
+			}
+			runStart := p
+			for runStart > 0 && s[runStart-1] == '\\' {
+				runStart--
+			}
+			if p-runStart == backslashes {
+				openQuote = p
+				break
+			}
+		}
+		if openQuote >= 0 {
+			if tokenStart <= openQuote+1 {
 				return 0, 0, false, false
 			}
-			return open + 1, quoteEnd, true, true
+			return openQuote + 1, tokenStart, true, true
 		}
-		end = quoteEnd
+		end = tokenStart
 	}
 	start := end
 	for start > 0 && isAssignmentKeyChar(s[start-1]) {
@@ -184,14 +210,14 @@ func assignmentKeyBefore(s string, sep int) (int, int, bool, bool) {
 }
 
 // secretAssignmentKey reports whether key is secret-like. A keyword at the
-// start of the key or after an underscore, hyphen, dot or slash is accepted in
-// any case. A keyword attached to a lower-case letter is a camelCase key when
-// it starts with an upper-case letter. A keyword attached to a capital letter
-// or digit also counts when it starts with a capital and contains a lower-case
-// letter, so DBPassword, AWSSecret, AWSAPIKey and db2Password are recognised
-// while COMPASSWORD is not; OAuth is excluded by name. camelAllowed says
-// whether a camelCase key is accepted here: only before "=", a quoted key, or
-// ":" plus whitespace.
+// start of the key or after an underscore, hyphen, dot, slash or space is
+// accepted in any case. A keyword attached to a lower-case letter is a
+// camelCase key when it starts with an upper-case letter. A keyword attached to
+// a capital letter or digit also counts when it starts with a capital and
+// contains a lower-case letter, so DBPassword, AWSSecret, AWSAPIKey and
+// db2Password are recognised while COMPASSWORD is not; OAuth is excluded by
+// name. camelAllowed says whether a camelCase key is accepted here: only before
+// "=", a quoted key, or ":" plus whitespace.
 func secretAssignmentKey(key string, camelAllowed bool) (bool, bool) {
 	if strings.HasSuffix(key, "OAuth") {
 		return false, false
@@ -205,7 +231,7 @@ func secretAssignmentKey(key string, camelAllowed bool) (bool, bool) {
 			return true, false
 		}
 		prev := key[start-1]
-		if prev == '_' || prev == '-' || prev == '.' || prev == '/' {
+		if prev == '_' || prev == '-' || prev == '.' || prev == '/' || isRedactionSpace(prev) {
 			return true, false
 		}
 		suffix := key[start:]
@@ -269,20 +295,53 @@ func hasASCIILower(s string) bool {
 	return false
 }
 
-func isRedactedValue(value string) bool {
-	if value == RedactionMarker {
-		return true
+// assignmentValueEnd returns the end offset of the value beginning at start
+// and whether it is already the redaction marker. A value may begin with
+// backslashes before a quote; its closing quote matches that quote character
+// and backslash count, so an escaped quote inside the value does not end it. A
+// quoted value with no closing quote is redacted to the end of s.
+func assignmentValueEnd(s string, start int) (int, bool) {
+	if start >= len(s) {
+		return start, false
 	}
-	if len(value) < 2 {
-		return false
+	if strings.HasPrefix(s[start:], RedactionMarker) {
+		return start + len(RedactionMarker), true
 	}
-	if value[0] == '"' && value[len(value)-1] == '"' {
-		return value[1:len(value)-1] == RedactionMarker
+	quoteAt := start
+	for quoteAt < len(s) && s[quoteAt] == '\\' {
+		quoteAt++
 	}
-	if value[0] == '\'' && value[len(value)-1] == '\'' {
-		return value[1:len(value)-1] == RedactionMarker
+	if quoteAt < len(s) && isQuote(s[quoteAt]) {
+		quote := s[quoteAt]
+		backslashes := quoteAt - start
+		for p := quoteAt + 1; p < len(s); p++ {
+			if s[p] != quote {
+				continue
+			}
+			runStart := p
+			for runStart > quoteAt+1 && s[runStart-1] == '\\' {
+				runStart--
+			}
+			if p-runStart != backslashes {
+				continue
+			}
+			return p + 1, s[quoteAt+1:p-backslashes] == RedactionMarker
+		}
+		return len(s), false
 	}
-	return false
+	p := start
+	for p < len(s) && !isValueBoundary(s[p]) {
+		p++
+	}
+	return p, false
+}
+
+func isQuote(c byte) bool {
+	return c == '"' || c == '\'' || c == '`'
+}
+
+func isValueBoundary(c byte) bool {
+	return isRedactionSpace(c) || c == ',' || c == ';' || c == '&' || c == '"' || c == '\'' || c == ']'
 }
 
 func redactGraph(g Graph) Graph {
