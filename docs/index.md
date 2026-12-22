@@ -5,10 +5,10 @@ codebase, shared by every analyzer that produces it and every tool that reads
 it. It fixes the node and edge vocabulary, requires evidence on every edge, and
 validates a graph before a consumer sees it.
 
-> **Status: v0.2.0.** The library implements the vocabulary, validation,
-> redacted content-addressed snapshots, a Go package analyzer, checked examples
-> and a conformance package for extractors. Descriptor ingestion, bounded
-> queries and architecture rules are added for the next release.
+> **Status: v0.3.0.** The library implements the vocabulary, validation,
+> redacted content-addressed snapshots, descriptor ingestion, a Go package
+> analyzer with test selection data, bounded queries, architecture rules, checked
+> examples and a conformance package for extractors.
 
 ## What it does
 
@@ -30,14 +30,34 @@ validates a graph before a consumer sees it.
   declared by the package under test and linked to packages imported by the
   test files, while keeping test symbols and imports out of the production
   graph.
-- **Descriptor ingestion (unreleased).** `ingest.Load` reads config, console,
-  container, http, kernel, libretto, openapi and validator descriptors into one
-  graph, keeping producer confidence and reporting a bad source without
-  discarding the good ones. `ingest.Merge` combines graphs deterministically
-  and links constructors to symbols and packages to declared files only where
-  the evidence is unambiguous.
-- **Bounded queries (unreleased).** `query.New` indexes a validated snapshot with its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` return items ordered by distance and node ID with the edge that discovered each item. Results repeat the coverage, report depth and size truncation, and page with checksummed cursors bound to the snapshot, coverage, query and options. Defaults are depth 3 and page size 100, with maximums of 32 and 1000 and a visit cap of 10000. Limits: no CLI; staffetta exports no messages yet so message topology is empty; route traces are thin because http descriptors export no handler or security edges; affected tests are candidates unless coverage is complete and every test in the graph is selected.
-- **Architecture rules (unreleased).** `rules.Parse` and `rules.LoadFile` load a YAML architecture document of at most 1 MiB with strict fields, validated layers, rules, exemptions and suppressions, required reasons and static overlap detection for layer patterns. `rules.Check` reports pass, violation or unknown per enabled rule: `layer-dependency` cites import `file:line` evidence, `circular-dependency` follows `injects`, `binds` and bundle `references` edges, `message-handler` finds messages without a connected handler, and `global-service`, `constructor-injection` and `route-security` stay unknown because the graph cannot prove them. Suppressed findings stay in the report, unmatched suppressions become warnings, incomplete coverage never passes and `Report.ShouldFail` fails only for an unsuppressed violation.
+- **Descriptor ingestion.** `ingest.Load` reads config, console, container,
+  http, kernel, libretto, openapi and validator descriptors into one graph,
+  keeping producer confidence and reporting a bad source without discarding the
+  good ones. `ingest.Merge` combines graphs deterministically and links
+  constructors to symbols and packages to declared files only where the
+  evidence is unambiguous.
+- **Bounded queries.** `query.New` indexes a validated snapshot with its
+  coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`,
+  `Impact` and `AffectedTests` return items ordered by distance and node ID with
+  the edge that discovered each item. Results repeat the coverage, report depth
+  and size truncation, and page with checksummed cursors bound to the snapshot,
+  coverage, query and options. Defaults are depth 3 and page size 100, with
+  maximums of 32 and 1000 and a visit cap of 10000.
+- **Architecture rules.** `rules.Parse` and `rules.LoadFile` load a YAML
+  architecture document of at most 1 MiB with strict fields, validated layers,
+  rules, exemptions and suppressions, required reasons and static overlap
+  detection for layer patterns. `rules.Check` reports pass, violation or unknown
+  per enabled rule: `layer-dependency` cites import `file:line` evidence,
+  `circular-dependency` follows `injects`, `binds` and bundle `references`
+  edges, `message-handler` finds messages without a connected handler, and
+  `global-service`, `constructor-injection` and `route-security` stay unknown
+  because the graph cannot prove them. Suppressed findings stay in the report,
+  unmatched suppressions become warnings, incomplete coverage never passes and
+  `Report.ShouldFail` fails only for an unsuppressed violation.
+- **Checked examples.** Runnable examples in the package documentation cover
+  the graph API, `analyze`, `ingest.Load`, `query.Index.Impact`,
+  `query.Index.AffectedTests`, `query.Index.RouteTrace` and `rules.Check`, and
+  run as part of the test suite.
 
 The graph is not an LLM, an embedding index or a runtime dependency. It is Go AST
 and type information plus explicit annotations. Snapshot redaction recognizes
@@ -46,9 +66,17 @@ sharing it.
 
 ## What it does not do
 
-There is no CLI and no stored index. No message descriptors are ingested yet, so `message-handler` is unknown and message topology is empty; route traces are thin and `route-security` is unknown because http descriptors export no handler or security edges; `global-service` and `constructor-injection` are always unknown; and affected tests are candidates unless the selection is exhaustive.
+There is no CLI, stored index, server or incremental analysis. `staffetta` has
+no descriptor yet, so no message descriptors are ingested: `message-handler` is
+unknown and message topology is empty. `http` descriptors export no handler or
+security edges, so route traces are thin and `route-security` is unknown today.
+`global-service` and `constructor-injection` are always unknown because the
+graph cannot prove them. Affected tests are candidates unless coverage is
+complete and the full selection contains every test in the graph.
 
 ## Usage
+
+Analyze a module with its tests, snapshot the graph, and query the result:
 
 ```go
 package main
@@ -56,19 +84,97 @@ package main
 import (
 	"fmt"
 
+	"github.com/concertalis/intelligence"
 	"github.com/concertalis/intelligence/analyze"
+	"github.com/concertalis/intelligence/query"
 )
 
 func main() {
-	result, err := analyze.Analyze(analyze.Request{Dir: ".", Patterns: []string{"./..."}})
+	result, err := analyze.Analyze(analyze.Request{
+		Dir:      ".",
+		Patterns: []string{"./..."},
+		Tests:    true,
+	})
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(len(result.Graph.Nodes), len(result.Graph.Edges), result.Complete())
-	for _, analyzeErr := range result.Errors {
-		fmt.Println(analyzeErr)
+	reasons := make([]string, len(result.Errors))
+	for i, analyzeErr := range result.Errors {
+		reasons[i] = analyzeErr.Error()
 	}
+	snapshot, err := intelligence.BuildSnapshot(result.Graph, intelligence.SnapshotMetadata{
+		GOOS:   "linux",
+		GOARCH: "amd64",
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	index, err := query.New(snapshot, query.Coverage{
+		Complete: result.Complete(),
+		Reasons:  reasons,
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	overview, err := index.Overview(query.Options{})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(len(snapshot.Graph.Nodes), len(snapshot.Graph.Edges), overview.Coverage.Complete)
+}
+```
+
+Check an architecture document against a snapshot:
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/concertalis/intelligence"
+	"github.com/concertalis/intelligence/query"
+	"github.com/concertalis/intelligence/rules"
+)
+
+func main() {
+	config, err := rules.Parse([]byte(`
+architecture:
+  layers:
+    domain:
+      packages: ["example.com/app/internal/domain/..."]
+      may_depend_on: []
+`))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			{ID: "package:example.com/app/internal/domain", Kind: intelligence.NodePackage, Name: "domain"},
+		},
+	}
+	snapshot, err := intelligence.BuildSnapshot(graph, intelligence.SnapshotMetadata{
+		GOOS:   "linux",
+		GOARCH: "amd64",
+	})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	report, err := rules.Check(snapshot, config, query.Coverage{Complete: true})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, result := range report.Rules {
+		fmt.Println(result.Rule, result.Status)
+	}
+	fmt.Println("should fail:", report.ShouldFail())
 }
 ```
 

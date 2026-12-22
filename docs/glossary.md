@@ -35,3 +35,19 @@ The single pass that rejects duplicate node IDs, unknown kinds, missing edge end
 ## Problem
 
 One named graph failure, carrying a kind, the subject it concerns and a detail sentence.
+
+## Ingestion
+
+Reading component descriptor documents into one graph while keeping the producer's evidence and confidence.
+
+## Coverage
+
+Whether a snapshot came from a complete analysis, and what is missing when it did not; every query result repeats it.
+
+## Candidate selection
+
+Affected tests that may be relevant after a change; a selection is exhaustive only when coverage is complete and every test in the graph is selected.
+
+## Architecture rule
+
+A checked constraint over a snapshot that reports pass, violation or unknown, with evidence on every violation.

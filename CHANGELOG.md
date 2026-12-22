@@ -4,7 +4,7 @@ All notable changes to Intelligence are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-22
 
 ### Added
 
@@ -37,6 +37,9 @@ to [Semantic Versioning](https://semver.org/).
   analyzed package outside every layer makes `layer-dependency` unknown.
   `Report.ShouldFail` fails only for a violation with an unsuppressed finding.
   Adds the `go.yaml.in/yaml/v3` dependency, imported only by `rules`.
+- Checked runnable examples for `ingest.Load`, `query.Index.Impact`,
+  `query.Index.AffectedTests`, `query.Index.RouteTrace` and `rules.Check`, run
+  as tests and shown in the package documentation.
 
 ## [0.2.0] - 2026-12-22
 
