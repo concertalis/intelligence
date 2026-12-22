@@ -1,0 +1,47 @@
+{
+  "metadata": {
+    "schema_version": 1,
+    "goos": "linux",
+    "goarch": "amd64",
+    "build_tags": [
+      "debug",
+      "integration"
+    ]
+  },
+  "hash": "sha256:f1f6b1e7e2c17c504974596908bbf32b631845df5e91dab230f69b1348b68f95",
+  "graph": {
+    "nodes": [
+      {
+        "id": "config-key:database.password",
+        "kind": "config key",
+        "name": "password=[REDACTED]"
+      },
+      {
+        "id": "package:example.com/app",
+        "kind": "package",
+        "name": "app"
+      },
+      {
+        "id": "service:app.UserService",
+        "kind": "service",
+        "name": "UserService"
+      }
+    ],
+    "edges": [
+      {
+        "from": "service:app.UserService",
+        "kind": "references",
+        "to": "config-key:database.password",
+        "confidence": "declared",
+        "evidence": "internal/app/service.go:12 loads password=[REDACTED] and token=[REDACTED]"
+      },
+      {
+        "from": "service:app.UserService",
+        "kind": "references",
+        "to": "package:example.com/app",
+        "confidence": "verified static",
+        "evidence": "internal/app/service.go:10 uses package"
+      }
+    ]
+  }
+}

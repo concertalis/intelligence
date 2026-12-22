@@ -14,6 +14,10 @@ to [Semantic Versioning](https://semver.org/).
   `Schema` document and a byte-stable golden JSON schema.
 - A cross-check test that the container descriptor golden JSON uses only node
   kinds, edge kinds and confidence categories this schema accepts.
+- Deterministic, content-addressed graph snapshots in the root `intelligence`
+  package: canonical node and edge ordering, metadata recording build tags,
+  GOOS/GOARCH and optional workspace replacements and generated files, SHA-256
+  hashing, and redaction of secret-like node and edge values and evidence.
 
 ### Changed
 

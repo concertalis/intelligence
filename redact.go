@@ -1,0 +1,54 @@
+package intelligence
+
+import "regexp"
+
+// RedactionMarker replaces a value removed from a snapshot.
+const RedactionMarker = "[REDACTED]"
+
+var (
+	pemPrivateKey  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
+	uriCredentials = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]*:[^/\s@]*)@`)
+	authScheme     = regexp.MustCompile(`(?i)\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+`)
+	secretAssign   = regexp.MustCompile(`(?i)\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|credentials|authorization|auth|cookie|session[_-]?secret)\b("?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;&"'\]]*)`)
+	awsKey         = regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`)
+	githubToken    = regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}\b`)
+	apiToken       = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`)
+)
+
+// redactString removes secret-like values from s. It is deterministic and
+// idempotent, so redacting an already redacted value changes nothing.
+func redactString(s string) string {
+	if s == "" {
+		return s
+	}
+	s = pemPrivateKey.ReplaceAllString(s, RedactionMarker)
+	s = authScheme.ReplaceAllString(s, "${1} "+RedactionMarker)
+	s = uriCredentials.ReplaceAllString(s, "${1}"+RedactionMarker+"@")
+	s = secretAssign.ReplaceAllString(s, "${1}${2}"+RedactionMarker)
+	s = awsKey.ReplaceAllString(s, RedactionMarker)
+	s = githubToken.ReplaceAllString(s, RedactionMarker)
+	s = apiToken.ReplaceAllString(s, RedactionMarker)
+	return s
+}
+
+func redactGraph(g Graph) Graph {
+	nodes := make([]Node, 0, len(g.Nodes))
+	for _, node := range g.Nodes {
+		nodes = append(nodes, Node{
+			ID:   redactString(node.ID),
+			Kind: node.Kind,
+			Name: redactString(node.Name),
+		})
+	}
+	edges := make([]Edge, 0, len(g.Edges))
+	for _, edge := range g.Edges {
+		edges = append(edges, Edge{
+			From:       redactString(edge.From),
+			Kind:       edge.Kind,
+			To:         redactString(edge.To),
+			Confidence: edge.Confidence,
+			Evidence:   redactString(edge.Evidence),
+		})
+	}
+	return Graph{Nodes: nodes, Edges: edges}
+}

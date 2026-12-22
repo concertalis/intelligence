@@ -1,0 +1,260 @@
+package intelligence_test
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/concertalis/contracts"
+	"github.com/concertalis/intelligence"
+)
+
+func snapshotGraph() intelligence.Graph {
+	return intelligence.Graph{
+		Nodes: []intelligence.Node{
+			{ID: "package:example.com/app", Kind: intelligence.NodePackage, Name: "app"},
+			{ID: "config-key:database.password", Kind: intelligence.NodeConfigKey, Name: "password=super-secret-value"},
+			{ID: "service:app.UserService", Kind: intelligence.NodeService, Name: "UserService"},
+		},
+		Edges: []intelligence.Edge{
+			{
+				From: "service:app.UserService", Kind: intelligence.EdgeReferences,
+				To: "package:example.com/app", Confidence: intelligence.VerifiedStatic,
+				Evidence: "internal/app/service.go:10 uses package",
+			},
+			{
+				From: "service:app.UserService", Kind: intelligence.EdgeReferences,
+				To: "config-key:database.password", Confidence: intelligence.Declared,
+				Evidence: "internal/app/service.go:12 loads password=super-secret-value and token=abc123",
+			},
+		},
+	}
+}
+
+func snapshotMetadata() intelligence.SnapshotMetadata {
+	return intelligence.SnapshotMetadata{
+		SchemaVersion: intelligence.SchemaVersion(),
+		GOOS:          "linux",
+		GOARCH:        "amd64",
+		BuildTags:     []string{"integration", "debug", "integration"},
+	}
+}
+
+func TestBuildSnapshotContract(t *testing.T) {
+	t.Parallel()
+
+	snapshot, err := intelligence.BuildSnapshot(snapshotGraph(), snapshotMetadata())
+	if err != nil {
+		t.Fatalf("BuildSnapshot: %v", err)
+	}
+	if powers := snapshot.Graph.Validate(); powers != nil {
+		t.Fatalf("snapshot graph does not validate: %v", powers)
+	}
+	if !strings.HasPrefix(snapshot.Hash, "sha256:") {
+		t.Errorf("hash = %q, want sha256 prefix", snapshot.Hash)
+	}
+	if len(snapshot.Hash) != len("sha256:")+64 {
+		t.Errorf("hash = %q, want 64 hex digits", snapshot.Hash)
+	}
+	if snapshot.Metadata.GOOS != "linux" || snapshot.Metadata.GOARCH != "amd64" {
+		t.Errorf("target = %s/%s, want linux/amd64", snapshot.Metadata.GOOS, snapshot.Metadata.GOARCH)
+	}
+	if len(snapshot.Metadata.BuildTags) != 2 ||
+		snapshot.Metadata.BuildTags[0] != "debug" || snapshot.Metadata.BuildTags[1] != "integration" {
+		t.Errorf("build tags = %v, want sorted unique [debug integration]", snapshot.Metadata.BuildTags)
+	}
+
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	for _, secret := range []string{"super-secret-value", "abc123"} {
+		if bytes.Contains(data, []byte(secret)) {
+			t.Errorf("snapshot JSON leaks %q:\n%s", secret, data)
+		}
+	}
+	if !bytes.Contains(data, []byte(intelligence.RedactionMarker)) {
+		t.Errorf("snapshot JSON has no redaction marker:\n%s", data)
+	}
+
+	want := marshalIndent(t, snapshot)
+	path := filepath.Join("testdata", "snapshot.golden.json")
+	if *update {
+		if writeErr := os.WriteFile(path, want, 0o644); writeErr != nil {
+			t.Fatalf("write golden: %v", writeErr)
+		}
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read golden: %v", err)
+	}
+	if !bytes.Equal(want, got) {
+		t.Fatalf("snapshot does not match %s\n--- got ---\n%s\n--- want ---\n%s", path, want, got)
+	}
+}
+
+func TestBuildSnapshotDeterministic(t *testing.T) {
+	t.Parallel()
+
+	first, err := intelligence.BuildSnapshot(snapshotGraph(), snapshotMetadata())
+	if err != nil {
+		t.Fatalf("BuildSnapshot first: %v", err)
+	}
+	second, err := intelligence.BuildSnapshot(snapshotGraph(), snapshotMetadata())
+	if err != nil {
+		t.Fatalf("BuildSnapshot second: %v", err)
+	}
+	if first.Hash != second.Hash {
+		t.Errorf("hash not deterministic: %s != %s", first.Hash, second.Hash)
+	}
+	firstJSON, err := json.Marshal(first)
+	if err != nil {
+		t.Fatalf("marshal first: %v", err)
+	}
+	secondJSON, err := json.Marshal(second)
+	if err != nil {
+		t.Fatalf("marshal second: %v", err)
+	}
+	if !bytes.Equal(firstJSON, secondJSON) {
+		t.Errorf("snapshot JSON is not byte-stable:\n%s\n---\n%s", firstJSON, secondJSON)
+	}
+
+	shuffledGraph := snapshotGraph()
+	shuffledGraph.Nodes[0], shuffledGraph.Nodes[2] = shuffledGraph.Nodes[2], shuffledGraph.Nodes[0]
+	shuffledGraph.Edges[0], shuffledGraph.Edges[1] = shuffledGraph.Edges[1], shuffledGraph.Edges[0]
+	shuffledMeta := snapshotMetadata()
+	shuffledMeta.BuildTags = []string{"integration", "debug"}
+	third, err := intelligence.BuildSnapshot(shuffledGraph, shuffledMeta)
+	if err != nil {
+		t.Fatalf("BuildSnapshot shuffled: %v", err)
+	}
+	if third.Hash != first.Hash {
+		t.Errorf("canonical ordering changed hash: %s != %s", third.Hash, first.Hash)
+	}
+
+	otherTarget := snapshotMetadata()
+	otherTarget.GOOS = "darwin"
+	fourth, err := intelligence.BuildSnapshot(snapshotGraph(), otherTarget)
+	if err != nil {
+		t.Fatalf("BuildSnapshot other target: %v", err)
+	}
+	if fourth.Hash == first.Hash {
+		t.Error("changing the target did not change the hash")
+	}
+}
+
+func TestBuildSnapshotDoesNotModifyInput(t *testing.T) {
+	t.Parallel()
+
+	graph := snapshotGraph()
+	original := append([]intelligence.Node(nil), graph.Nodes...)
+	if _, err := intelligence.BuildSnapshot(graph, snapshotMetadata()); err != nil {
+		t.Fatalf("BuildSnapshot: %v", err)
+	}
+	for i, node := range graph.Nodes {
+		if node != original[i] {
+			t.Errorf("node %d changed from %+v to %+v", i, original[i], node)
+		}
+	}
+	if graph.Nodes[1].Name != "password=super-secret-value" {
+		t.Errorf("input node was redacted in place: %q", graph.Nodes[1].Name)
+	}
+}
+
+func TestBuildSnapshotRejectsInvalidGraph(t *testing.T) {
+	t.Parallel()
+
+	invalid := intelligence.Graph{
+		Nodes: []intelligence.Node{{ID: "service:app.Service", Kind: intelligence.NodeService, Name: "Service"}},
+		Edges: []intelligence.Edge{{
+			From: "service:app.Service", Kind: intelligence.EdgeReferences,
+			To: "service:missing", Confidence: intelligence.Declared, Evidence: "somewhere:1",
+		}},
+	}
+	snapshot, err := intelligence.BuildSnapshot(invalid, snapshotMetadata())
+	if err == nil {
+		t.Fatal("BuildSnapshot invalid graph: got nil, want an error")
+	}
+	if snapshot.Hash != "" || len(snapshot.Graph.Nodes) != 0 {
+		t.Errorf("BuildSnapshot returned a partial snapshot: %+v", snapshot)
+	}
+	if _, ok := errors.AsType[intelligence.Problems](err); !ok {
+		t.Errorf("error does not unwrap to Problems: %v", err)
+	}
+}
+
+func TestRedactSecrets(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name   string
+		input  string
+		secret string
+		want   string
+	}{
+		{"password assignment", "password=hunter2", "hunter2", "password=" + intelligence.RedactionMarker},
+		{"token assignment", "token: abc123", "abc123", "token: " + intelligence.RedactionMarker},
+		{"api key json", `"api_key": "super-api-key"`, "super-api-key", intelligence.RedactionMarker},
+		{"bearer header", "Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload", "eyJhbGciOiJIUzI1NiJ9.payload", intelligence.RedactionMarker},
+		{"uri credentials", "postgres://user:secret-pass@db.internal:5432/app", "secret-pass", "postgres://" + intelligence.RedactionMarker + "@db.internal:5432/app"},
+		{"private key", "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----", "MIIEow", intelligence.RedactionMarker},
+		{"aws key", "AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE", intelligence.RedactionMarker},
+		{"github token", "ghp_0123456789abcdefghij0123456789", "ghp_0123456789abcdefghij0123456789", intelligence.RedactionMarker},
+		{"api token", "sk-0123456789abcdefghij", "sk-0123456789abcdefghij", intelligence.RedactionMarker},
+		{"ordinary evidence", "internal/app/service.go:12 uses package", "internal/app/service.go:12 uses package", "internal/app/service.go:12 uses package"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			snapshot, err := intelligence.BuildSnapshot(evidenceGraph(tc.input), snapshotMetadata())
+			if err != nil {
+				t.Fatalf("BuildSnapshot: %v", err)
+			}
+			data, err := json.Marshal(snapshot)
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			if tc.want != tc.input && bytes.Contains(data, []byte(tc.secret)) {
+				t.Errorf("snapshot leaks %q:\n%s", tc.secret, data)
+			}
+			if !bytes.Contains(data, []byte(tc.want)) {
+				t.Errorf("snapshot does not contain %q:\n%s", tc.want, data)
+			}
+		})
+	}
+}
+
+func evidenceGraph(evidence string) intelligence.Graph {
+	return intelligence.Graph{
+		Nodes: []intelligence.Node{{ID: "package:app", Kind: intelligence.NodePackage, Name: "app"}},
+		Edges: []intelligence.Edge{{
+			From: "package:app", Kind: intelligence.EdgeReferences,
+			To: "package:app", Confidence: intelligence.Declared, Evidence: evidence,
+		}},
+	}
+}
+
+func TestSnapshotDefaultsTarget(t *testing.T) {
+	t.Parallel()
+
+	snapshot, err := intelligence.BuildSnapshot(snapshotGraph(), intelligence.SnapshotMetadata{})
+	if err != nil {
+		t.Fatalf("BuildSnapshot: %v", err)
+	}
+	if snapshot.Metadata.SchemaVersion != intelligence.SchemaVersion() {
+		t.Errorf("schema version = %v, want %v", snapshot.Metadata.SchemaVersion, intelligence.SchemaVersion())
+	}
+	if snapshot.Metadata.GOOS == "" || snapshot.Metadata.GOARCH == "" {
+		t.Errorf("target defaults are empty: %s/%s", snapshot.Metadata.GOOS, snapshot.Metadata.GOARCH)
+	}
+	if snapshot.Metadata.BuildTags == nil {
+		t.Error("build tags are nil, want an empty list")
+	}
+	if snapshot.Metadata.SchemaVersion == (contracts.SchemaVersion{}) {
+		t.Error("schema version defaulted to zero")
+	}
+}
