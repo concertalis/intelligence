@@ -98,6 +98,7 @@ func TestGoldenFixturesMatchSiblingRepos(t *testing.T) {
 		{name: "openapi", local: "descriptors.golden.json", sibling: "openapi/descriptor/testdata/descriptors.golden.json"},
 		{name: "validator", local: "create-user.golden", sibling: "validator/descriptor/testdata/create-user.golden"},
 		{name: "libretto", local: "document.json", sibling: "libretto/descriptor/testdata/document.json"},
+		{name: "staffetta", local: "staffetta-messages.golden.json", sibling: "staffetta/descriptor/testdata/messages.golden.json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,6 +133,7 @@ func TestLoadAllComponents(t *testing.T) {
 		{component: ingest.ComponentOpenAPI, fixture: "descriptors.golden.json", nodes: 4, edges: 0},
 		{component: ingest.ComponentValidator, fixture: "create-user.golden", nodes: 1, edges: 0},
 		{component: ingest.ComponentLibretto, fixture: "document.json", nodes: 3, edges: 1},
+		{component: ingest.ComponentStaffetta, fixture: "staffetta-messages.golden.json", nodes: 11, edges: 12},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.component), func(t *testing.T) {
@@ -194,6 +196,11 @@ func TestRejectsUnknownDocumentSchemaVersion(t *testing.T) {
 			component: ingest.ComponentLibretto,
 			data:      `{"schema_version":"2.0.0","nodes":[],"edges":[]}`,
 		},
+		{
+			name:      "staffetta.json",
+			component: ingest.ComponentStaffetta,
+			data:      `{"schema_version":2,"nodes":[],"edges":[]}`,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -233,6 +240,20 @@ func TestRejectsUnknownNodeSchemaVersion(t *testing.T) {
 					"kind": "component",
 					"name": "Card",
 					"span": {"file": "card.lbt", "start_line": 1, "start_column": 1, "end_line": 1, "end_column": 2}
+				}],
+				"edges": []
+			}`,
+		},
+		{
+			name:      "staffetta.json",
+			component: ingest.ComponentStaffetta,
+			data: `{
+				"schema_version": 1,
+				"nodes": [{
+					"id": "message:users.create",
+					"kind": "message",
+					"name": "users.create",
+					"schema_version": 2
 				}],
 				"edges": []
 			}`,
@@ -327,14 +348,14 @@ func TestBadSourceIsolation(t *testing.T) {
 
 func TestUnknownComponentIsReturnedError(t *testing.T) {
 	result, err := ingest.Load(ingest.Source{
-		Component: ingest.Component("staffetta"),
-		Name:      "staffetta.json",
+		Component: ingest.Component("jobs"),
+		Name:      "jobs.json",
 		Data:      []byte(`[]`),
 	})
 	if err == nil {
 		t.Fatal("Load returned nil error for unknown component")
 	}
-	if !strings.Contains(err.Error(), "staffetta") {
+	if !strings.Contains(err.Error(), "jobs") {
 		t.Fatalf("error %q does not name the unknown component", err)
 	}
 	if len(result.Graph.Nodes) != 0 || len(result.Graph.Edges) != 0 {
@@ -787,6 +808,66 @@ func TestHTTPGraphRefusesTrailingData(t *testing.T) {
 	message := assertLoadError(t, ingest.ComponentHTTP, "http-trailing.json", data)
 	if !strings.Contains(message, "trailing") {
 		t.Fatalf("error %q does not mention trailing data", message)
+	}
+}
+
+func TestStaffettaGraphRefusesBadDocuments(t *testing.T) {
+	t.Parallel()
+
+	validMessage := `{"id":"message:users.create","kind":"message","name":"users.create","schema_version":1,"source_span":{"file":"internal/users/bus.go","start_line":1}}`
+	cases := []struct {
+		name     string
+		data     string
+		contains []string
+	}{
+		{
+			name:     "duplicate node",
+			data:     `{"schema_version":1,"nodes":[` + validMessage + `,` + validMessage + `],"edges":[]}`,
+			contains: []string{"duplicate"},
+		},
+		{
+			name:     "missing edge endpoint",
+			data:     `{"schema_version":1,"nodes":[` + validMessage + `],"edges":[{"from":"message:users.create","kind":"handles","to":"handler:missing","confidence":"declared","evidence":"internal/users/bus.go:1 registers users.create v1"}]}`,
+			contains: []string{"handler:missing"},
+		},
+		{
+			name:     "null",
+			data:     " null\n",
+			contains: []string{"null"},
+		},
+		{
+			name:     "unknown kind",
+			data:     `{"schema_version":1,"nodes":[{"id":"message:users.create","kind":"gadget","name":"users.create","schema_version":1}],"edges":[]}`,
+			contains: []string{"kind"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			message := assertLoadError(t, ingest.ComponentStaffetta, "bad-staffetta.json", []byte(tc.data))
+			for _, want := range tc.contains {
+				if !strings.Contains(message, want) {
+					t.Errorf("error %q does not contain %q", message, want)
+				}
+			}
+		})
+	}
+}
+
+func TestStaffettaGraphRefusesTrailingDataAndOversizedSource(t *testing.T) {
+	t.Parallel()
+
+	data := append(bytes.Clone(fixture(t, "staffetta-messages.golden.json")), []byte("\n{}")...)
+	message := assertLoadError(t, ingest.ComponentStaffetta, "staffetta-trailing.json", data)
+	if !strings.Contains(message, "trailing") {
+		t.Fatalf("error %q does not mention trailing data", message)
+	}
+
+	const maxSourceSize = 64 << 20
+	huge := make([]byte, maxSourceSize+1)
+	message = assertLoadError(t, ingest.ComponentStaffetta, "staffetta-huge.json", huge)
+	if !strings.Contains(message, "size") && !strings.Contains(message, "large") && !strings.Contains(message, "maximum") {
+		t.Fatalf("error %q does not explain the size limit", message)
 	}
 }
 

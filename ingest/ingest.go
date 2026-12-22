@@ -27,6 +27,7 @@ const (
 	ComponentKernel    Component = "kernel"
 	ComponentLibretto  Component = "libretto"
 	ComponentOpenAPI   Component = "openapi"
+	ComponentStaffetta Component = "staffetta"
 	ComponentValidator Component = "validator"
 )
 
@@ -78,7 +79,7 @@ func Load(sources ...Source) (Result, error) {
 func knownComponent(component Component) bool {
 	switch component {
 	case ComponentConfig, ComponentConsole, ComponentContainer, ComponentHTTP,
-		ComponentKernel, ComponentLibretto, ComponentOpenAPI, ComponentValidator:
+		ComponentKernel, ComponentLibretto, ComponentOpenAPI, ComponentStaffetta, ComponentValidator:
 		return true
 	default:
 		return false
@@ -94,7 +95,7 @@ func sourceLabel(source Source) string {
 
 func loadSource(source Source) (intelligence.Graph, error) {
 	switch source.Component {
-	case ComponentContainer, ComponentConsole:
+	case ComponentContainer, ComponentConsole, ComponentStaffetta:
 		return loadGraphDocument(source.Data)
 	case ComponentConfig:
 		return loadConfig(source.Data)
