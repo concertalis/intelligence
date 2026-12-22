@@ -2,19 +2,83 @@
 
 **Documentation:** <https://concertalis.github.io/intelligence/> — guides, the public contract ADR and the API reference.
 
-Semantic graph and application analysis engine: static facts, descriptor ingestion, queries and architecture rules.
+Semantic graph and application analysis library for Go codebases: a typed graph
+vocabulary, validation, deterministic content-addressed snapshots and a Go
+package analyzer.
 
-> **Status: v0.1.0, contract only.** v0.1.0 publishes the public contract in
-> [ADR 0001](docs/adr/0001-public-contract.md); no implementation ships yet, so
-> the importable package carries only its package documentation. The proposed
-> surface comes from the Concertalis ecosystem specification (§12),
-> which is maintained privately.
+## Status
 
-## Module
+v0.2.0 implements the graph library:
+
+- **Vocabulary and validation.** The twenty-six node kinds, twenty edge kinds,
+  five confidence categories and five problem kinds, with parsers, kind-derived
+  ID prefixes, a versioned `Schema` document and `Graph.Validate`.
+- **Snapshots and redaction.** `BuildSnapshot` redacts secret-like values,
+  orders nodes and edges canonically, records the analysis target and returns a
+  SHA-256 content hash. The input graph is not modified.
+- **Go package analysis.** `analyze.Analyze` extracts package, symbol and type
+  nodes with source spans and `declares` and `imports` edges, and reports
+  missing packages as explicit partial-analysis errors.
+- **Conformance checks and examples.** The importable `conformance` package
+  checks a graph produced by an extractor, and checked examples in the package
+  documentation run as tests.
+
+## Usage
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/concertalis/intelligence"
+)
+
+func main() {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			{ID: "config-key:database.password", Kind: intelligence.NodeConfigKey, Name: "database.password"},
+			{ID: "service:example.com/app.UserService", Kind: intelligence.NodeService, Name: "UserService"},
+		},
+		Edges: []intelligence.Edge{{
+			From:       "service:example.com/app.UserService",
+			Kind:       intelligence.EdgeReferences,
+			To:         "config-key:database.password",
+			Confidence: intelligence.Declared,
+			Evidence:   "internal/app/service.go:12 loads password=super-secret-value",
+		}},
+	}
+	snapshot, err := intelligence.BuildSnapshot(graph, intelligence.SnapshotMetadata{
+		GOOS:   "linux",
+		GOARCH: "amd64",
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(snapshot.Hash)
+	fmt.Println(snapshot.Graph.Edges[0].Evidence)
+}
+```
+
+## What it does not do
+
+v0.2.0 does not ingest descriptors, answer queries or enforce architecture
+rules. It is a library only, with no CLI.
+
+Snapshot redaction recognizes known patterns and cannot promise to find every
+secret. Review a snapshot before sharing it.
+
+## Module and dependencies
 
 ```text
 github.com/concertalis/intelligence
 ```
+
+The module requires Go 1.27. It depends on `github.com/concertalis/contracts`
+v0.1.0 for shared contract types and `golang.org/x/tools` for
+`go/packages` in the `analyze` package, with `golang.org/x/mod` and
+`golang.org/x/sync` indirect. It uses no `replace` directives and does not
+depend on the framework distribution.
 
 ## Place in the ecosystem
 

@@ -5,13 +5,13 @@ codebase, shared by every analyzer that produces it and every tool that reads
 it. It fixes the node and edge vocabulary, requires evidence on every edge, and
 validates a graph before a consumer sees it.
 
-> **Status: v0.1.0, contract only.** The v0.1.0 surface is fixed by the
-> [public contract ADR](adr/0001-public-contract.md) and compiled in
-> `internal/probe`; no implementation ships with the release yet.
+> **Status: v0.2.0.** The library implements the vocabulary, validation,
+> redacted content-addressed snapshots, a Go package analyzer, checked examples
+> and a conformance package for extractors.
 
 ## What it does
 
-- **A fixed vocabulary.** The node and edge kinds from the specification, so two
+- **A fixed vocabulary.** Twenty-six node kinds and twenty edge kinds, so two
   analyses of the same codebase produce graphs that mean the same thing.
 - **Evidence on every edge.** An edge without evidence is a bug, not a shortcut.
 - **Confidence as a category.** Verified static, declared, observed runtime,
@@ -19,9 +19,46 @@ validates a graph before a consumer sees it.
   static proof.
 - **Validation before publication.** A graph with a duplicate node, an edge to a
   missing node or an unknown kind is rejected before a consumer sees it.
+- **Deterministic snapshots.** `BuildSnapshot` orders the graph canonically,
+  records the analysis target, redacts secret-like values and returns a SHA-256
+  content hash.
+- **Go package analysis.** `analyze.Analyze` extracts package, symbol and type
+  nodes with source spans and `declares` and `imports` edges, reporting
+  missing packages as explicit partial-analysis errors.
 
 The graph is not an LLM, an embedding index or a runtime dependency. It is Go AST
-and type information plus generated descriptors and explicit annotations.
+and type information plus explicit annotations. Snapshot redaction recognizes
+known patterns and cannot promise to find every secret; review a snapshot before
+sharing it.
+
+## What it does not do
+
+v0.2.0 does not ingest descriptors, answer queries or enforce architecture
+rules, and it has no CLI.
+
+## Usage
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/concertalis/intelligence/analyze"
+)
+
+func main() {
+	result, err := analyze.Analyze(analyze.Request{Dir: ".", Patterns: []string{"./..."}})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(len(result.Graph.Nodes), len(result.Graph.Edges), result.Complete())
+	for _, analyzeErr := range result.Errors {
+		fmt.Println(analyzeErr)
+	}
+}
+```
 
 ## How an edge earns its place
 
@@ -39,14 +76,16 @@ flowchart LR
     Confidence --> Validate
 ```
 
-## Module
+## Module and dependencies
 
 ```text
 github.com/concertalis/intelligence
 ```
 
-Ecosystem dependency: `contracts`, plus component analyzers. Not published yet, so
-v0.1.0 has no `require` line and the probe keeps its shapes locally.
+The module requires Go 1.27, `github.com/concertalis/contracts` v0.1.0 and
+`golang.org/x/tools` for `go/packages` in the `analyze` package, with
+`golang.org/x/mod` and `golang.org/x/sync` indirect. It uses no `replace`
+directives and does not depend on the framework distribution.
 
 ## Development
 
