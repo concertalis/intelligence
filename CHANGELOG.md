@@ -32,7 +32,7 @@ to [Semantic Versioning](https://semver.org/).
   existing `handler:` to `symbol:` linking and message topology traversal
   answer from the declared staffetta edges. Message topology still has no
   `consumes` edges, so consumers stay empty until the worker exports them.
-- The staffetta message descriptor design is recorded as a dated, proposed
+- The staffetta message descriptor design is recorded as a dated, accepted
   amendment to [ADR 0002](docs/adr/0002-ingestion-queries-and-rules.md).
 
 ## [0.4.0] - 2026-12-22

@@ -1,11 +1,10 @@
 # ADR 0002: Ingestion, queries and architecture rules
 
-- **Status:** Accepted (v0.4.0); the 2026-12-22 staffetta amendment is **Proposed**
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Deciders:** Phillarmonic Software
 - **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`,
-  extended by the 2026-12-22 amendment for v0.4.0 and the proposed 2026-12-22
-  amendment for v0.5.0
+  extended by the 2026-12-22 amendments for v0.4.0 and v0.5.0
 - **Sources:** [ADR 0001](0001-public-contract.md), the component descriptor
   packages
 
@@ -102,7 +101,7 @@ Reading rules:
 - `staffetta` writes the graph object with a `revision` field and
   `source_span` on each node. Its `symbol:` publisher nodes may use the full
   `import/path.Func` spelling while the analyzer writes the short name; see
-  the proposed amendment below.
+  the staffetta amendment below.
 
 **Confidence is kept from the producer.** Libretto writes `verified static`
 because its compiler checked the relationship, and ADR 0001 says a confidence
@@ -444,10 +443,10 @@ and changes no other component.
   the corresponding reason remains.
 
 
-### 2026-12-22 — staffetta message descriptors (Proposed)
+### 2026-12-22 — staffetta message descriptors
 
 This amendment builds on the v0.4.0 contract above and changes no other
-component. It is proposed until reviewed.
+component.
 
 - **Ingestion of the staffetta export.** `ingest.ComponentStaffetta` reads the
   `staffetta` descriptor graph object with `schema_version`, `revision`,
