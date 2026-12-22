@@ -8,7 +8,8 @@ package analyzer.
 
 ## Status
 
-v0.2.0 implements the graph library:
+v0.2.0 implements the graph library, with descriptor ingestion added for the
+next release:
 
 - **Vocabulary and validation.** The twenty-six node kinds, twenty edge kinds,
   five confidence categories and five problem kinds, with parsers, kind-derived
@@ -19,6 +20,12 @@ v0.2.0 implements the graph library:
 - **Go package analysis.** `analyze.Analyze` extracts package, symbol and type
   nodes with source spans and `declares` and `imports` edges, and reports
   missing packages as explicit partial-analysis errors.
+- **Descriptor ingestion (unreleased).** `ingest.Load` reads the descriptors of
+  config, console, container, http, kernel, libretto, openapi and validator
+  into one graph, keeping producer confidence and reporting a bad source
+  without discarding the good ones. `ingest.Merge` combines graphs with
+  deterministic conflict winners and adds declared constructor-to-symbol and
+  inferred package-declaration links only where the evidence is unambiguous.
 - **Conformance checks and examples.** The importable `conformance` package
   checks a graph produced by an extractor, and checked examples in the package
   documentation run as tests.
@@ -62,8 +69,8 @@ func main() {
 
 ## What it does not do
 
-v0.2.0 does not ingest descriptors, answer queries or enforce architecture
-rules. It is a library only, with no CLI.
+Queries and architecture rules are not implemented yet. It is a library only,
+with no CLI.
 
 Snapshot redaction recognizes known patterns and cannot promise to find every
 secret. Review a snapshot before sharing it.

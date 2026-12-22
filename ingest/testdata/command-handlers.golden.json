@@ -1,0 +1,156 @@
+{
+  "schema_version": 1,
+  "revision": "9f2c1a",
+  "nodes": [
+    {
+      "id": "dto:example.com/app:app --verbose",
+      "kind": "DTO",
+      "name": "--verbose",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    },
+    {
+      "id": "dto:example.com/app:app db migrate --drop",
+      "kind": "DTO",
+      "name": "--drop",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    },
+    {
+      "id": "dto:example.com/app:app db migrate --to",
+      "kind": "DTO",
+      "name": "--to",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    },
+    {
+      "id": "dto:example.com/app:app new --interactive",
+      "kind": "DTO",
+      "name": "--interactive",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    },
+    {
+      "id": "handler:example.com/app:app",
+      "kind": "handler",
+      "name": "app",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    },
+    {
+      "id": "handler:example.com/app:app db",
+      "kind": "handler",
+      "name": "app db",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    },
+    {
+      "id": "handler:example.com/app:app db migrate",
+      "kind": "handler",
+      "name": "app db migrate",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    },
+    {
+      "id": "handler:example.com/app:app new",
+      "kind": "handler",
+      "name": "app new",
+      "schema_version": 1,
+      "source_span": {
+        "file": "internal/app/commands.go",
+        "start_line": 10,
+        "start_column": 1,
+        "end_line": 42,
+        "end_column": 2
+      },
+      "module_version": "v0.3.0",
+      "revision": "9f2c1a"
+    }
+  ],
+  "edges": [
+    {
+      "from": "handler:example.com/app:app",
+      "kind": "accepts",
+      "to": "dto:example.com/app:app --verbose",
+      "confidence": "declared",
+      "evidence": "internal/app/commands.go:10: app accepts --verbose"
+    },
+    {
+      "from": "handler:example.com/app:app db migrate",
+      "kind": "accepts",
+      "to": "dto:example.com/app:app db migrate --drop",
+      "confidence": "declared",
+      "evidence": "internal/app/commands.go:10: app db migrate accepts --drop"
+    },
+    {
+      "from": "handler:example.com/app:app db migrate",
+      "kind": "accepts",
+      "to": "dto:example.com/app:app db migrate --to",
+      "confidence": "declared",
+      "evidence": "internal/app/commands.go:10: app db migrate accepts --to"
+    },
+    {
+      "from": "handler:example.com/app:app new",
+      "kind": "accepts",
+      "to": "dto:example.com/app:app new --interactive",
+      "confidence": "declared",
+      "evidence": "internal/app/commands.go:10: app new accepts --interactive"
+    }
+  ]
+}

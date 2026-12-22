@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "id": "validator:create-user",
+  "kind": "validator",
+  "source": {
+    "file": "internal/user/schema.go",
+    "start_line": 12,
+    "start_column": 3,
+    "end_line": 27,
+    "end_column": 4
+  },
+  "evidence": "verified static",
+  "constraints": [
+    {
+      "paths": [
+        "name"
+      ],
+      "rule": "length",
+      "message": "validator.length",
+      "params": [
+        {
+          "name": "min",
+          "value": "3"
+        },
+        {
+          "name": "max",
+          "value": "64"
+        }
+      ],
+      "groups": [
+        "default"
+      ],
+      "schema_keywords": [
+        "minLength",
+        "maxLength"
+      ],
+      "runtime_only": false
+    },
+    {
+      "paths": [
+        "name"
+      ],
+      "rule": "pattern",
+      "message": "validator.pattern",
+      "params": [
+        {
+          "name": "pattern",
+          "value": "^[a-z]+$"
+        }
+      ],
+      "groups": [
+        "default"
+      ],
+      "schema_keywords": [
+        "pattern"
+      ],
+      "runtime_only": false
+    },
+    {
+      "paths": [
+        "role"
+      ],
+      "rule": "range",
+      "message": "validator.range",
+      "params": [
+        {
+          "name": "min",
+          "value": "a"
+        },
+        {
+          "name": "max",
+          "value": "z"
+        }
+      ],
+      "groups": [
+        "default"
+      ],
+      "runtime_only": true
+    }
+  ]
+}

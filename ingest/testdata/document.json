@@ -1,0 +1,65 @@
+{
+  "schema_version": "1.0.0",
+  "nodes": [
+    {
+      "schema_version": "1.0.0",
+      "id": "libretto/card",
+      "kind": "component",
+      "name": "Card",
+      "module": "example.com/descriptor",
+      "module_version": "0.1.2",
+      "revision": "3c606eabe0899ea7f741cfdaaf2ab7ef8df62693d5f3aa033b0bfcc34f467e37",
+      "confidence": "verified static",
+      "span": {
+        "file": "testdata/views/card.lbt",
+        "start_line": 1,
+        "start_column": 1,
+        "end_line": 7,
+        "end_column": 1
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "libretto/card.body",
+      "kind": "slot",
+      "name": "body",
+      "module": "example.com/descriptor",
+      "module_version": "0.1.2",
+      "revision": "3c606eabe0899ea7f741cfdaaf2ab7ef8df62693d5f3aa033b0bfcc34f467e37",
+      "confidence": "verified static",
+      "span": {
+        "file": "testdata/views/card.lbt",
+        "start_line": 2,
+        "start_column": 1,
+        "end_line": 3,
+        "end_column": 1
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "libretto/landing",
+      "kind": "template",
+      "name": "Landing",
+      "module": "example.com/descriptor",
+      "module_version": "0.1.2",
+      "revision": "3c606eabe0899ea7f741cfdaaf2ab7ef8df62693d5f3aa033b0bfcc34f467e37",
+      "confidence": "verified static",
+      "span": {
+        "file": "testdata/views/landing.lbt",
+        "start_line": 1,
+        "start_column": 1,
+        "end_line": 7,
+        "end_column": 1
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "libretto/landing",
+      "kind": "renders",
+      "to": "libretto/card",
+      "confidence": "verified static",
+      "evidence": "testdata/views/landing.lbt:2"
+    }
+  ]
+}

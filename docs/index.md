@@ -7,7 +7,8 @@ validates a graph before a consumer sees it.
 
 > **Status: v0.2.0.** The library implements the vocabulary, validation,
 > redacted content-addressed snapshots, a Go package analyzer, checked examples
-> and a conformance package for extractors.
+> and a conformance package for extractors. Descriptor ingestion is added for
+> the next release.
 
 ## What it does
 
@@ -25,6 +26,12 @@ validates a graph before a consumer sees it.
 - **Go package analysis.** `analyze.Analyze` extracts package, symbol and type
   nodes with source spans and `declares` and `imports` edges, reporting
   missing packages as explicit partial-analysis errors.
+- **Descriptor ingestion (unreleased).** `ingest.Load` reads config, console,
+  container, http, kernel, libretto, openapi and validator descriptors into one
+  graph, keeping producer confidence and reporting a bad source without
+  discarding the good ones. `ingest.Merge` combines graphs deterministically
+  and links constructors to symbols and packages to declared files only where
+  the evidence is unambiguous.
 
 The graph is not an LLM, an embedding index or a runtime dependency. It is Go AST
 and type information plus explicit annotations. Snapshot redaction recognizes
@@ -33,8 +40,7 @@ sharing it.
 
 ## What it does not do
 
-v0.2.0 does not ingest descriptors, answer queries or enforce architecture
-rules, and it has no CLI.
+Queries and architecture rules are not implemented yet, and there is no CLI.
 
 ## Usage
 

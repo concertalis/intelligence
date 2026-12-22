@@ -4,6 +4,20 @@ All notable changes to Intelligence are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The `ingest` package: loads the descriptor documents of config, console,
+  container, http, kernel, libretto, openapi and validator into intelligence
+  graphs without importing component packages. It checks document and node
+  schema versions, node kinds, ID prefixes and spans; keeps producer
+  confidence; rewrites libretto IDs and edge endpoints; turns kernel `requires`
+  into declared `references` edges; and merges graphs deterministically with
+  empty-field fills, conflict errors and fixed edge winners. Merge adds
+  declared constructor-to-symbol references and inferred package `declares`
+  edges only where the directory match is unique and paths use the same form.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

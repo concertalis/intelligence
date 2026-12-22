@@ -1,0 +1,58 @@
+[
+  {
+    "schema_version": 1,
+    "id": "route:users.list",
+    "kind": "route",
+    "name": "users.list",
+    "source": {
+      "file": "",
+      "start_line": 0,
+      "start_column": 0,
+      "end_line": 0,
+      "end_column": 0
+    },
+    "evidence": "declared"
+  },
+  {
+    "schema_version": 1,
+    "id": "route:users.show",
+    "kind": "route",
+    "name": "users.show",
+    "source": {
+      "file": "internal/users/routes.go",
+      "start_line": 12,
+      "start_column": 2,
+      "end_line": 12,
+      "end_column": 61
+    },
+    "evidence": "declared"
+  },
+  {
+    "schema_version": 1,
+    "id": "dto:User",
+    "kind": "DTO",
+    "name": "User",
+    "source": {
+      "file": "",
+      "start_line": 0,
+      "start_column": 0,
+      "end_line": 0,
+      "end_column": 0
+    },
+    "evidence": "declared"
+  },
+  {
+    "schema_version": 1,
+    "id": "dto:Role",
+    "kind": "DTO",
+    "name": "Role",
+    "source": {
+      "file": "",
+      "start_line": 0,
+      "start_column": 0,
+      "end_line": 0,
+      "end_column": 0
+    },
+    "evidence": "declared"
+  }
+]
