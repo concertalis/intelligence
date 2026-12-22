@@ -230,6 +230,56 @@ func TestBuildSnapshotKeepsRouteIDsDistinct(t *testing.T) {
 	}
 }
 
+// TestBuildSnapshotKeepsAuthoredNames checks that noun:verb permission and route
+// names stay distinct, while real assignments in them are still redacted.
+func TestBuildSnapshotKeepsAuthoredNames(t *testing.T) {
+	t.Parallel()
+
+	graph := intelligence.Graph{}
+	keep := []string{"password:reset", "password:change", "token:read", "token:write", "api_key:read", "users.read"}
+	for _, name := range keep {
+		graph.Nodes = append(graph.Nodes,
+			intelligence.Node{ID: "permission:" + name, Kind: intelligence.NodePermission, Name: name},
+			intelligence.Node{ID: "route:" + name, Kind: intelligence.NodeRoute, Name: name},
+		)
+		graph.Edges = append(graph.Edges, intelligence.Edge{
+			From: "route:" + name, Kind: intelligence.EdgeAuthorizes, To: "permission:" + name,
+			Confidence: intelligence.Declared, Evidence: "routes.go:1",
+		})
+	}
+	secrets := []string{"password=hunter2", "password: hunter2", `"password":"hunter2"`, "ghp_0123456789abcdefghij0123456789"}
+	for _, secret := range secrets {
+		graph.Nodes = append(graph.Nodes, intelligence.Node{ID: "permission:" + secret, Kind: intelligence.NodePermission, Name: secret})
+	}
+	// The same text outside a route or permission is still an assignment.
+	graph.Nodes = append(graph.Nodes, intelligence.Node{ID: "service:app", Kind: intelligence.NodeService, Name: "token:hunter2"})
+
+	snapshot, err := intelligence.BuildSnapshot(graph, snapshotMetadata())
+	if err != nil {
+		t.Fatalf("BuildSnapshot: %v", err)
+	}
+	names := make(map[string]string, len(snapshot.Graph.Nodes))
+	for _, node := range snapshot.Graph.Nodes {
+		names[node.ID] = node.Name
+	}
+	for _, name := range keep {
+		for _, prefix := range []string{"permission:", "route:"} {
+			if got := names[prefix+name]; got != name {
+				t.Errorf("node %s name = %q, want %q", prefix+name, got, name)
+			}
+		}
+	}
+	data, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	for _, secret := range []string{"hunter2", "ghp_"} {
+		if bytes.Contains(data, []byte(secret)) {
+			t.Errorf("snapshot leaks %q:\n%s", secret, data)
+		}
+	}
+}
+
 func TestBuildSnapshotKeepsPathRouteNodes(t *testing.T) {
 	t.Parallel()
 

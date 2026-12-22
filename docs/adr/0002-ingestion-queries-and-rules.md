@@ -1,10 +1,10 @@
 # ADR 0002: Ingestion, queries and architecture rules
 
-- **Status:** Accepted (v0.3.0); 2026-12-22 amendment **Proposed**
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Deciders:** Phillarmonic Software
 - **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`,
-  extended by the proposed 2026-12-22 amendment for v0.4.0
+  extended by the 2026-12-22 amendment for v0.4.0
 - **Sources:** [ADR 0001](0001-public-contract.md), the component descriptor
   packages
 
@@ -399,11 +399,12 @@ fields that make a query weaker are listed in the review results.
   messages, global services and constructor injection remain explicitly
   incomplete until their producers export more; `http` routes now carry
   handler, DTO and permission nodes and their declared edges.
+
 ## Amendments
 
-### 2026-12-22 — http route graph and route security (Proposed)
+### 2026-12-22 — http route graph and route security (Accepted)
 
-This amendment is proposed for review. It builds on the v0.3.0 contract above
+This amendment builds on the v0.3.0 contract above
 and changes no other component.
 
 - **Ingestion of both http shapes.** `ingest.ComponentHTTP` accepts the
@@ -437,4 +438,3 @@ and changes no other component.
   so the trace does not report missing security data. With neither edge, it
   keeps the two missing-data reasons it gives today; with only one missing edge,
   the corresponding reason remains.
-

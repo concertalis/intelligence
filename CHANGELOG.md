@@ -40,7 +40,15 @@ to [Semantic Versioning](https://semver.org/).
   reports missing security data there. A route with neither edge keeps the
   missing-handler and missing-security reasons.
 - The `http` route graph, handler linking and route-security design is recorded
-  as a dated, proposed amendment to [ADR 0002](docs/adr/0002-ingestion-queries-and-rules.md).
+  as a dated amendment to [ADR 0002](docs/adr/0002-ingestion-queries-and-rules.md).
+
+### Fixed
+
+- `BuildSnapshot` no longer redacts noun:verb route and permission names such as
+  `password:reset`. Two of them, for example `password:reset` and
+  `password:change`, became the same ID and the snapshot failed. Other secret
+  patterns still apply to these names; a secret written as `password:hunter2` in
+  one is no longer removed.
 
 ## [0.3.0] - 2026-12-22
 

@@ -525,7 +525,7 @@ func checkRouteSecurity(ctx *checkContext) RuleResult {
 	}
 
 	findings := make([]Finding, 0)
-	unknownReasons := make([]string, 0)
+	var unchecked []string
 	for _, route := range routes {
 		if _, ok := hasAuthorizes[route.ID]; ok {
 			continue
@@ -540,10 +540,14 @@ func checkRouteSecurity(ctx *checkContext) RuleResult {
 			})
 			continue
 		}
-		unknownReasons = append(unknownReasons, fmt.Sprintf(
-			"route %s has neither a handles edge nor an authorizes edge, so its security could not be checked; the data may be missing because it comes from an older http export or from an anonymous handler (HandlerSymbol records a resolvable handler)",
-			route.ID,
-		))
+		unchecked = append(unchecked, route.ID)
+	}
+	var unknownReasons []string
+	if len(unchecked) > 0 {
+		unknownReasons = append(unknownReasons,
+			"these routes have neither a handles edge nor an authorizes edge, so their security could not be checked: "+
+				strings.Join(unchecked, ", ")+
+				"; the data may be missing because it comes from an older http export or from an anonymous handler (HandlerSymbol records a resolvable handler)")
 	}
 	slices.SortFunc(findings, compareFindings)
 	return makeRuleResult(ruleRouteSecurity, findings, unknownReasons, ctx.coverage)

@@ -58,13 +58,26 @@ var (
 // redactString removes secret-like values from s. It is deterministic and
 // idempotent, so redacting an already redacted value changes nothing.
 func redactString(s string) string {
+	return redactText(s, false)
+}
+
+// redactNodeText redacts an ID or name belonging to the node called id. Route
+// and permission names are written by the developer and often read noun:verb, so
+// password:reset and token:refresh are names there, not assignments. Every other
+// pattern still applies to them.
+func redactNodeText(id, s string) string {
+	authored := strings.HasPrefix(id, "route:") || strings.HasPrefix(id, "permission:")
+	return redactText(s, authored)
+}
+
+func redactText(s string, authoredName bool) string {
 	if s == "" {
 		return s
 	}
 	s = pemPrivateKey.ReplaceAllString(s, RedactionMarker)
 	s = authScheme.ReplaceAllString(s, "${1} "+RedactionMarker)
 	s = uriCredentials.ReplaceAllString(s, "${1}"+RedactionMarker+"@")
-	s = redactSecretAssignments(s)
+	s = redactSecretAssignments(s, authoredName)
 	s = awsKey.ReplaceAllString(s, RedactionMarker)
 	s = githubToken.ReplaceAllString(s, RedactionMarker)
 	s = apiToken.ReplaceAllString(s, RedactionMarker)
@@ -86,8 +99,9 @@ func redactString(s string) string {
 // capitals, and only before "=" or ":" plus whitespace, so node IDs containing
 // Go type names are not changed. A quoted value ends at the first matching
 // quote with the same backslash count, skipping escaped quotes inside it; with
-// no closing quote it is redacted to the end of s.
-func redactSecretAssignments(s string) string {
+// no closing quote it is redacted to the end of s. With authoredName set, an
+// unquoted colon with no whitespace after it is never an assignment.
+func redactSecretAssignments(s string, authoredName bool) string {
 	var replacements []redactionSpan
 	for i := 0; i < len(s); {
 		ch := s[i]
@@ -111,7 +125,7 @@ func redactSecretAssignments(s string) string {
 			i++
 			continue
 		}
-		if !quoted && ch == ':' && !colonSpace && (camel || inPathSegment(s, keyStart)) {
+		if !quoted && ch == ':' && !colonSpace && (authoredName || camel || inPathSegment(s, keyStart)) {
 			i++
 			continue
 		}
@@ -354,9 +368,9 @@ func redactGraph(g Graph) Graph {
 		span := node.SourceSpan
 		span.File = redactString(span.File)
 		nodes = append(nodes, Node{
-			ID:            redactString(node.ID),
+			ID:            redactNodeText(node.ID, node.ID),
 			Kind:          node.Kind,
-			Name:          redactString(node.Name),
+			Name:          redactNodeText(node.ID, node.Name),
 			SchemaVersion: node.SchemaVersion,
 			SourceSpan:    span,
 			ModuleVersion: redactString(node.ModuleVersion),
@@ -366,9 +380,9 @@ func redactGraph(g Graph) Graph {
 	edges := make([]Edge, 0, len(g.Edges))
 	for _, edge := range g.Edges {
 		edges = append(edges, Edge{
-			From:       redactString(edge.From),
+			From:       redactNodeText(edge.From, edge.From),
 			Kind:       edge.Kind,
-			To:         redactString(edge.To),
+			To:         redactNodeText(edge.To, edge.To),
 			Confidence: edge.Confidence,
 			Evidence:   redactString(edge.Evidence),
 		})

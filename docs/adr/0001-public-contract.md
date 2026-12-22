@@ -377,3 +377,13 @@ confidence is accepted and the graph validates.
 `contracts` is the allowed ecosystem dependency from section 7; `golang.org/x/tools`
 is the Go standard tooling library `go/packages` needs, not an ecosystem
 component adapter. No `replace` directives are used.
+
+**Route and permission names in redaction (v0.4.0).** In the ID and name of a
+`route:` or `permission:` node, and in edge endpoints naming one, an unquoted `:`
+with no whitespace after it is not an assignment. Developers write these names
+and often use a noun:verb form, so `permission:password:reset` and
+`permission:password:change` were redacted to the same ID and `BuildSnapshot`
+failed. The cost is that a secret written as `password:hunter2` in such a name is
+no longer removed by the assignment rule. `=`, `:` plus whitespace, quoted keys
+and the credential patterns still apply there, and every other field, including
+edge evidence, is unchanged.

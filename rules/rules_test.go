@@ -709,6 +709,25 @@ func TestRouteSecurityUnknownWithoutEdgesExplainsHandlerSymbol(t *testing.T) {
 	}
 }
 
+func TestRouteSecurityExplainsUncheckedRoutesOnce(t *testing.T) {
+	graph := intelligence.Graph{Nodes: []intelligence.Node{
+		routeNode("route:users.list", "internal/http/routes.go", 10),
+		routeNode("route:users.get", "internal/http/routes.go", 11),
+		routeNode("route:users.create", "internal/http/routes.go", 12),
+	}}
+	report, err := rules.Check(mustSnapshot(t, graph), routeSecurityConfig(t, ""), query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	reason := mustRule(t, report, "route-security").Reason
+	if want := "route:users.create, route:users.get, route:users.list"; !strings.Contains(reason, want) {
+		t.Errorf("reason = %q, want it to list %q", reason, want)
+	}
+	if got := strings.Count(reason, "HandlerSymbol"); got != 1 {
+		t.Errorf("reason explains the cause %d times, want once: %q", got, reason)
+	}
+}
+
 func TestRouteSecurityViolationAndUnknownTogether(t *testing.T) {
 	graph := intelligence.Graph{
 		Nodes: []intelligence.Node{
