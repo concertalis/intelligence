@@ -140,11 +140,7 @@ func TestMessageTopologyEmptyStaffettaGraph(t *testing.T) {
 			graphEdge("package:github.com/concertalis/staffetta", intelligence.EdgeDeclares, "service:staffetta.dispatcher", "staffetta/dispatch.go:3 declares dispatcher"),
 		},
 	}
-	coverage := query.Coverage{
-		Complete: false,
-		Reasons:  []string{"staffetta descriptors do not export messages or events yet"},
-	}
-	index := mustIndex(t, buildSnapshot(t, graph, intelligence.SnapshotMetadata{}), coverage)
+	index := mustIndex(t, buildSnapshot(t, graph, intelligence.SnapshotMetadata{}), query.Coverage{Complete: true})
 
 	result, err := index.MessageTopology(query.Options{PageSize: 10})
 	if err != nil {
@@ -156,8 +152,10 @@ func TestMessageTopologyEmptyStaffettaGraph(t *testing.T) {
 	if result.NextCursor != "" || result.Truncated || result.TruncatedByDepth || result.TruncatedBySize {
 		t.Errorf("flags = %+v, want no cursor or truncation", result.Page)
 	}
-	checkCoverage(t, "MessageTopology empty", result.Coverage, coverage)
-	if len(result.Coverage.Reasons) != 1 || !strings.Contains(result.Coverage.Reasons[0], "messages") {
+	if result.Coverage.Complete {
+		t.Error("coverage is complete although the graph has no messages")
+	}
+	if len(result.Coverage.Reasons) != 1 || !strings.Contains(result.Coverage.Reasons[0], "no message") {
 		t.Errorf("coverage gap = %q, want the missing messages named", result.Coverage.Reasons)
 	}
 }

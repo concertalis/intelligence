@@ -300,7 +300,12 @@ func TestCoverageClonedAndRepeated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RouteTrace: %v", err)
 	}
-	check("RouteTrace", trace.Page)
+	checkCoverage(t, "RouteTrace", trace.Coverage, query.Coverage{Reasons: []string{
+		"package x did not load",
+		"http edges missing",
+		"route:r has no handles edge, so its handler is unknown",
+		"route:r has no authorizes edge, so its security is unknown",
+	}})
 	trace.Coverage.Reasons[0] = "caller mutation"
 
 	topology, err := index.MessageTopology(query.Options{})

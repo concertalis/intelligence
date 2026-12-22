@@ -56,7 +56,9 @@ type Finding struct {
 	Suppression *Suppression
 }
 
-// RuleResult is the outcome of one enabled rule.
+// RuleResult is the outcome of one enabled rule. Reason says what could not be
+// checked. It is set for every unknown rule, and for a violation found while part
+// of the rule could not be checked.
 type RuleResult struct {
 	Rule     string
 	Status   Status

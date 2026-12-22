@@ -173,8 +173,11 @@ func (index *Index) Dependencies(nodeID string, direction Direction, opts Option
 }
 
 // RouteTrace returns the route at distance 0 with a nil edge and everything
-// reachable from it along outgoing edges and incoming declares edges. routeID
-// must name a route node.
+// reachable from it along outgoing edges and incoming declares edges. Incoming
+// handles and authorizes edges of the route itself also count. The trace stops
+// at a package, so it never enters other routes declared beside this one.
+// Coverage names a missing handler or security edge. routeID must name a route
+// node.
 func (index *Index) RouteTrace(routeID string, opts Options) (Result, error) {
 	depth, pageSize, err := resolveOptions(opts)
 	if err != nil {
@@ -192,7 +195,10 @@ func (index *Index) RouteTrace(routeID string, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	transitions := func(current string, _ intelligence.NodeKind) []edgeStep {
+	transitions := func(current string, kind intelligence.NodeKind) []edgeStep {
+		if kind == intelligence.NodePackage {
+			return nil
+		}
 		steps := make([]edgeStep, 0, len(index.outgoing[current])+len(index.incoming[current]))
 		for _, edgeIndex := range index.outgoing[current] {
 			edge := index.edges[edgeIndex]
@@ -200,7 +206,8 @@ func (index *Index) RouteTrace(routeID string, opts Options) (Result, error) {
 		}
 		for _, edgeIndex := range index.incoming[current] {
 			edge := index.edges[edgeIndex]
-			if edge.Kind == intelligence.EdgeDeclares {
+			if edge.Kind == intelligence.EdgeDeclares || current == routeID &&
+				(edge.Kind == intelligence.EdgeHandles || edge.Kind == intelligence.EdgeAuthorizes) {
 				steps = append(steps, edgeStep{edge: edge, next: edge.From})
 			}
 		}
@@ -211,7 +218,25 @@ func (index *Index) RouteTrace(routeID string, opts Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	page.Coverage = withGaps(page.Coverage, index.routeGaps(routeID)...)
 	return Result{Page: page, Items: cloneItems(items, start, end)}, nil
+}
+
+func (index *Index) routeGaps(routeID string) []string {
+	var gaps []string
+	if !index.connected(routeID, intelligence.EdgeHandles) {
+		gaps = append(gaps, routeID+" has no handles edge, so its handler is unknown")
+	}
+	if !index.connected(routeID, intelligence.EdgeAuthorizes) {
+		gaps = append(gaps, routeID+" has no authorizes edge, so its security is unknown")
+	}
+	return gaps
+}
+
+func (index *Index) connected(nodeID string, kind intelligence.EdgeKind) bool {
+	hasKind := func(edgeIndex int) bool { return index.edges[edgeIndex].Kind == kind }
+	return slices.ContainsFunc(index.outgoing[nodeID], hasKind) ||
+		slices.ContainsFunc(index.incoming[nodeID], hasKind)
 }
 
 func (index *Index) appendOutgoingKind(steps *[]edgeStep, from string, kind intelligence.EdgeKind) {
@@ -223,7 +248,12 @@ func (index *Index) appendOutgoingKind(steps *[]edgeStep, from string, kind inte
 	}
 }
 
+// impactSteps stops at a test: nothing depends on one, and its declaring package
+// is not affected by what the test references.
 func (index *Index) impactSteps(startID, current string, kind intelligence.NodeKind) []edgeStep {
+	if kind == intelligence.NodeTest {
+		return nil
+	}
 	steps := make([]edgeStep, 0, len(index.incoming[current]))
 	for _, edgeIndex := range index.incoming[current] {
 		edge := index.edges[edgeIndex]
@@ -290,14 +320,17 @@ func (index *Index) appendTestSelectionEdges(steps *[]edgeStep, pkg string) {
 
 // AffectedTests returns tests after a change to nodeID. A path uses the Impact
 // rules to an affected package and then one edge to a test, and stops at the
-// test. Selection is exhaustive only with complete coverage and when the full
-// selection across all pages equals every test node in the graph.
+// test. A changed test selects itself at distance 0 with a nil edge. Selection is
+// exhaustive only with complete coverage and when the full selection across all
+// pages equals every test node in the graph. A graph with no test nodes is
+// reported as a coverage gap.
 func (index *Index) AffectedTests(nodeID string, opts Options) (AffectedTestsResult, error) {
 	depth, pageSize, err := resolveOptions(opts)
 	if err != nil {
 		return AffectedTestsResult{}, err
 	}
-	if _, ok := index.nodes[nodeID]; !ok {
+	node, ok := index.nodes[nodeID]
+	if !ok {
 		return AffectedTestsResult{}, unknownNodeError(nodeID)
 	}
 	args := []string{nodeID}
@@ -306,16 +339,13 @@ func (index *Index) AffectedTests(nodeID string, opts Options) (AffectedTestsRes
 		return AffectedTestsResult{}, err
 	}
 	transitions := func(current string, kind intelligence.NodeKind) []edgeStep {
-		if kind == intelligence.NodeTest {
-			return nil
-		}
 		steps := index.impactSteps(nodeID, current, kind)
 		if kind == intelligence.NodePackage {
 			index.appendTestSelectionEdges(&steps, current)
 		}
 		return steps
 	}
-	items, truncatedByDepth, visitCapHit := index.bfs(nodeID, depth, false, transitions)
+	items, truncatedByDepth, visitCapHit := index.bfs(nodeID, depth, node.Kind == intelligence.NodeTest, transitions)
 	tests := make([]Item, 0, len(index.testIDs))
 	for _, item := range items {
 		if item.Node.Kind == intelligence.NodeTest {
@@ -324,7 +354,7 @@ func (index *Index) AffectedTests(nodeID string, opts Options) (AffectedTestsRes
 	}
 
 	selection := SelectionCandidate
-	if index.coverage.Complete {
+	if index.coverage.Complete && len(index.testIDs) > 0 {
 		selected := make([]string, len(tests))
 		for i, item := range tests {
 			selected[i] = item.Node.ID
@@ -338,6 +368,9 @@ func (index *Index) AffectedTests(nodeID string, opts Options) (AffectedTestsRes
 	page, start, end, err := index.paginate(queryAffectedTests, args, depth, pageSize, offset, len(tests), truncatedByDepth, visitCapHit)
 	if err != nil {
 		return AffectedTestsResult{}, err
+	}
+	if len(index.testIDs) == 0 {
+		page.Coverage = withGaps(page.Coverage, "the graph has no test nodes, so affected tests are unknown")
 	}
 	return AffectedTestsResult{Page: page, Selection: selection, Tests: cloneItems(tests, start, end)}, nil
 }

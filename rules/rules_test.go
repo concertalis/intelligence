@@ -1,6 +1,7 @@
 package rules_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -983,7 +984,9 @@ func TestPassWhenCompleteAndClean(t *testing.T) {
   rules:
     forbid_circular_dependencies: true
 `)
-	report, err := rules.Check(mustSnapshot(t, cleanLayerGraph()), config, query.Coverage{Complete: true})
+	graph := cleanLayerGraph()
+	graph.Nodes = append(graph.Nodes, intelligence.Node{ID: "bundle:orders", Kind: intelligence.NodeBundle, Name: "orders"})
+	report, err := rules.Check(mustSnapshot(t, graph), config, query.Coverage{Complete: true})
 	if err != nil {
 		t.Fatalf("Check: %v", err)
 	}
@@ -1067,5 +1070,147 @@ func TestCheckValidatesSnapshotGraph(t *testing.T) {
 	config := mustParse(t, layeredConfig)
 	if _, err := rules.Check(snapshot, config, query.Coverage{Complete: true}); err == nil {
 		t.Fatalf("Check accepted an invalid snapshot graph")
+	}
+}
+
+func TestLayerDependencyFindsImportedOnlyTarget(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			packageNode("example.com/app/internal/http", true),
+			packageNode("example.com/app/internal/domain", false),
+		},
+		Edges: []intelligence.Edge{
+			testEdge("package:example.com/app/internal/http", intelligence.EdgeImports, "package:example.com/app/internal/domain", "internal/http/handler.go:7 imports domain"),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), mustParse(t, layeredConfig), query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if result := mustRule(t, report, "layer-dependency"); result.Status != rules.StatusViolation || len(result.Findings) != 1 {
+		t.Errorf("result = %+v, want one violation although domain was only imported", result)
+	}
+}
+
+func TestNothingToCheckIsUnknown(t *testing.T) {
+	config := mustParse(t, layeredConfig+"  rules: {forbid_circular_dependencies: true}\n")
+	report, err := rules.Check(mustSnapshot(t, intelligence.Graph{}), config, query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	for _, id := range []string{"layer-dependency", "circular-dependency"} {
+		if result := mustRule(t, report, id); result.Status != rules.StatusUnknown || result.Reason == "" {
+			t.Errorf("%s = %+v, want unknown with a reason", id, result)
+		}
+	}
+}
+
+func TestSuppressedViolationKeepsCoverageGap(t *testing.T) {
+	config := mustParse(t, layeredConfig+`
+  suppressions:
+    - {rule: layer-dependency, package: example.com/app/internal/http, reason: "moves next release"}
+`)
+	report, err := rules.Check(mustSnapshot(t, layerGraph()), config, query.Coverage{Reasons: []string{"package x did not load"}})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "layer-dependency")
+	if result.Status != rules.StatusViolation || !strings.Contains(result.Reason, "package x did not load") {
+		t.Errorf("result = %+v, want a violation that still names the coverage gap", result)
+	}
+	if report.ShouldFail() {
+		t.Error("ShouldFail = true, want false for a suppressed violation")
+	}
+}
+
+func TestMessageHandlerFindingCanBeSuppressed(t *testing.T) {
+	config := mustParse(t, `
+architecture:
+  rules: {require_handler_for_messages: true}
+  suppressions:
+    - {rule: message-handler, package: "message:order.created", reason: "handled by another service"}
+`)
+	graph := intelligence.Graph{Nodes: []intelligence.Node{{ID: "message:order.created", Kind: intelligence.NodeMessage, Name: "order.created"}}}
+	report, err := rules.Check(mustSnapshot(t, graph), config, query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if report.ShouldFail() || len(report.Warnings) != 0 {
+		t.Errorf("report = %+v, want the finding suppressed", report)
+	}
+}
+
+// The container descriptor points binds and injects edges from a binding to a
+// service, so a cycle is only visible when binds is followed backwards.
+func TestCircularDependencyInContainerDescriptorShape(t *testing.T) {
+	config := mustParse(t, "architecture:\n  rules: {forbid_circular_dependencies: true}\n")
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			{ID: "binding:a", Kind: intelligence.NodeBinding, Name: "a"},
+			{ID: "binding:b", Kind: intelligence.NodeBinding, Name: "b"},
+			{ID: "service:a", Kind: intelligence.NodeService, Name: "a"},
+			{ID: "service:b", Kind: intelligence.NodeService, Name: "b"},
+		},
+		Edges: []intelligence.Edge{
+			testEdge("binding:a", intelligence.EdgeBinds, "service:a", "c.go:1 declares NewA"),
+			testEdge("binding:a", intelligence.EdgeInjects, "service:b", "c.go:1 NewA requires b"),
+			testEdge("binding:b", intelligence.EdgeBinds, "service:b", "c.go:2 declares NewB"),
+		},
+	}
+	report, err := rules.Check(mustSnapshot(t, graph), config, query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if result := mustRule(t, report, "circular-dependency"); result.Status != rules.StatusPass {
+		t.Errorf("acyclic container = %+v, want pass", result)
+	}
+
+	graph.Edges = append(graph.Edges, testEdge("binding:b", intelligence.EdgeInjects, "service:a", "c.go:2 NewB requires a"))
+	report, err = rules.Check(mustSnapshot(t, graph), config, query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	result := mustRule(t, report, "circular-dependency")
+	if result.Status != rules.StatusViolation || len(result.Findings) != 1 {
+		t.Fatalf("result = %+v, want one violation", result)
+	}
+	if want := "binding:a -> service:b -> binding:b -> service:a -> binding:a"; !strings.HasSuffix(result.Findings[0].Message, want) {
+		t.Errorf("message = %q, want path %q", result.Findings[0].Message, want)
+	}
+}
+
+func TestCircularDependencyReportsEveryCyclicEdgeOnDenseGraph(t *testing.T) {
+	config := mustParse(t, "architecture:\n  rules: {forbid_circular_dependencies: true}\n")
+	const count = 60
+	name := func(i int) string { return fmt.Sprintf("bundle:b%02d", i) }
+	graph := intelligence.Graph{}
+	for i := range count {
+		graph.Nodes = append(graph.Nodes, intelligence.Node{ID: name(i), Kind: intelligence.NodeBundle, Name: name(i)})
+		for j := range i {
+			graph.Edges = append(graph.Edges, testEdge(name(j), intelligence.EdgeReferences, name(i), name(j)+" requires "+name(i)))
+		}
+	}
+	// Without a cycle this graph has 2^58 paths from the first bundle to the last.
+	report, err := rules.Check(mustSnapshot(t, graph), config, query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if result := mustRule(t, report, "circular-dependency"); result.Status != rules.StatusPass {
+		t.Fatalf("acyclic graph = %+v, want pass", result)
+	}
+
+	graph.Edges = append(graph.Edges, testEdge(name(count-1), intelligence.EdgeReferences, name(0), "last requires first"))
+	report, err = rules.Check(mustSnapshot(t, graph), config, query.Coverage{Complete: true})
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	evidence := make(map[string]struct{})
+	for _, finding := range mustRule(t, report, "circular-dependency").Findings {
+		for _, line := range finding.Evidence {
+			evidence[line] = struct{}{}
+		}
+	}
+	if len(evidence) != len(graph.Edges) {
+		t.Errorf("findings cite %d edges, want all %d because each lies on a cycle", len(evidence), len(graph.Edges))
 	}
 }

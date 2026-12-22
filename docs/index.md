@@ -39,7 +39,7 @@ validates a graph before a consumer sees it.
 - **Bounded queries.** `query.New` indexes a validated snapshot with its
   coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`,
   `Impact` and `AffectedTests` return items ordered by distance and node ID with
-  the edge that discovered each item. Results repeat the coverage, report depth
+  the edge that discovered each item. Results repeat the coverage, name data the graph lacks, report depth
   and size truncation, and page with checksummed cursors bound to the snapshot,
   coverage, query and options. Defaults are depth 3 and page size 100, with
   maximums of 32 and 1000 and a visit cap of 10000.
@@ -52,7 +52,8 @@ validates a graph before a consumer sees it.
   edges, `message-handler` finds messages without a connected handler, and
   `global-service`, `constructor-injection` and `route-security` stay unknown
   because the graph cannot prove them. Suppressed findings stay in the report,
-  unmatched suppressions become warnings, incomplete coverage never passes and
+  unmatched suppressions become warnings, incomplete coverage never passes, a
+  rule with nothing to check is unknown and
   `Report.ShouldFail` fails only for an unsuppressed violation.
 - **Checked examples.** Runnable examples in the package documentation cover
   the graph API, `analyze`, `ingest.Load`, `query.Index.Impact`,

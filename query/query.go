@@ -39,7 +39,8 @@ const (
 
 // Coverage says whether the graph a snapshot came from is complete and names
 // what is missing when it is not. Every query result repeats the coverage given
-// to New unchanged.
+// to New. RouteTrace, MessageTopology and AffectedTests also mark it incomplete
+// and add a reason when the graph lacks the data they need.
 //
 //nolint:govet // fieldalignment: public field order is part of the API
 type Coverage struct {
@@ -59,7 +60,8 @@ type Options struct {
 }
 
 // Item is one node a query returned with its distance from the start and the
-// edge that led to it. Edge is nil only for the distance-0 RouteTrace root.
+// edge that led to it. Edge is nil only at distance 0: the RouteTrace route, or
+// the changed test itself in AffectedTests.
 //
 //nolint:govet // fieldalignment: public field order is part of the API
 type Item struct {
@@ -143,8 +145,8 @@ const (
 	// SelectionCandidate means the caller should treat the selection as
 	// candidates; it is not exhaustive.
 	SelectionCandidate Selection = "candidate"
-	// SelectionExhaustive means coverage is complete and the full selection
-	// across all pages contains every test node in the graph.
+	// SelectionExhaustive means coverage is complete, the graph has test
+	// nodes and the full selection across all pages contains all of them.
 	SelectionExhaustive Selection = "exhaustive"
 )
 
@@ -224,6 +226,19 @@ func cloneCoverage(coverage Coverage) Coverage {
 	if coverage.Reasons != nil {
 		out.Reasons = make([]string, len(coverage.Reasons))
 		copy(out.Reasons, coverage.Reasons)
+	}
+	return out
+}
+
+// withGaps returns coverage marked incomplete with each gap added once. It
+// returns coverage unchanged when there are no gaps.
+func withGaps(coverage Coverage, gaps ...string) Coverage {
+	out := cloneCoverage(coverage)
+	for _, gap := range gaps {
+		out.Complete = false
+		if !slices.Contains(out.Reasons, gap) {
+			out.Reasons = append(out.Reasons, gap)
+		}
 	}
 	return out
 }

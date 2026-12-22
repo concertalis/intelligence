@@ -618,3 +618,16 @@ func TestLibrettoRejectsUnknownEdgeEndpoint(t *testing.T) {
 		t.Fatalf("error %q does not mention the missing endpoint", message)
 	}
 }
+
+func TestRejectsNullDocument(t *testing.T) {
+	for _, component := range []ingest.Component{ingest.ComponentConfig, ingest.ComponentKernel, ingest.ComponentHTTP, ingest.ComponentOpenAPI} {
+		assertLoadError(t, component, "null.json", []byte(" null\n"))
+	}
+}
+
+func TestLibrettoRejectsSharedIDAcrossKinds(t *testing.T) {
+	assertLoadError(t, ingest.ComponentLibretto, "shared.json", []byte(`{"schema_version":"1.0.0","nodes":[
+		{"schema_version":"1.0.0","id":"libretto/card","kind":"component","name":"Card","span":{"file":"card.lbt","start_line":1,"start_column":1,"end_line":1,"end_column":2}},
+		{"schema_version":"1.0.0","id":"libretto/card","kind":"template","name":"Card","span":{"file":"card.lbt","start_line":1,"start_column":1,"end_line":1,"end_column":2}}
+	],"edges":[]}`))
+}

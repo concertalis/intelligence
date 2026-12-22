@@ -3,7 +3,6 @@ package query_test
 import (
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/concertalis/intelligence"
@@ -367,7 +366,11 @@ func TestUnknownNodeAndEmptyResults(t *testing.T) {
 	if len(trace.Items) != 1 || trace.Items[0].Node.ID != "route:empty" || trace.Items[0].Distance != 0 || trace.Items[0].Edge != nil {
 		t.Errorf("RouteTrace empty route = %+v, want only the root item at distance 0 with nil edge", trace.Items)
 	}
-	checkCoverage(t, "RouteTrace empty", trace.Coverage, query.Coverage{Complete: false, Reasons: []string{"gap"}})
+	checkCoverage(t, "RouteTrace empty", trace.Coverage, query.Coverage{Complete: false, Reasons: []string{
+		"gap",
+		"route:empty has no handles edge, so its handler is unknown",
+		"route:empty has no authorizes edge, so its security is unknown",
+	}})
 
 	emptyGraph := intelligence.Graph{}
 	emptyIndex := mustIndex(t, buildSnapshot(t, emptyGraph, intelligence.SnapshotMetadata{}), query.Coverage{Complete: true})
@@ -522,11 +525,7 @@ func TestRouteTraceThinRouteReportsCoverageGap(t *testing.T) {
 		Edges: []intelligence.Edge{routeEdge, handlerEdge, importEdge},
 	}
 	snapshot := buildSnapshot(t, graph, intelligence.SnapshotMetadata{})
-	coverage := query.Coverage{
-		Complete: false,
-		Reasons:  []string{"http descriptors do not export handler or security edges for route:users.list"},
-	}
-	index := mustIndex(t, snapshot, coverage)
+	index := mustIndex(t, snapshot, query.Coverage{Complete: true})
 
 	trace, err := index.RouteTrace("route:users.list", query.Options{})
 	if err != nil {
@@ -535,8 +534,6 @@ func TestRouteTraceThinRouteReportsCoverageGap(t *testing.T) {
 	wantIDs := []string{
 		"route:users.list",
 		"package:example.com/app/internal/http",
-		"package:example.com/app/internal/app",
-		"symbol:example.com/app/internal/http.ListUsers",
 	}
 	if got := itemIDs(trace.Items); !reflect.DeepEqual(got, wantIDs) {
 		t.Fatalf("trace items = %v, want %v", got, wantIDs)
@@ -553,27 +550,48 @@ func TestRouteTraceThinRouteReportsCoverageGap(t *testing.T) {
 	}
 	checkItemEdge(t, pkg, &routeEdge)
 
-	app := trace.Items[2]
-	if app.Distance != 2 {
-		t.Errorf("app package distance = %d, want 2", app.Distance)
-	}
-	checkItemEdge(t, app, &importEdge)
-
-	handler := trace.Items[3]
-	if handler.Distance != 2 {
-		t.Errorf("handler distance = %d, want 2", handler.Distance)
-	}
-	checkItemEdge(t, handler, &handlerEdge)
-
 	if trace.Truncated || trace.TruncatedByDepth || trace.TruncatedBySize {
 		t.Errorf("trace flags = %+v, want none", trace.Page)
 	}
-	checkCoverage(t, "RouteTrace gap", trace.Coverage, coverage)
-	if len(trace.Coverage.Reasons) != 1 || !strings.Contains(trace.Coverage.Reasons[0], "http") {
-		t.Errorf("coverage gap = %q, want the missing http edges named", trace.Coverage.Reasons)
-	}
+	checkCoverage(t, "RouteTrace gap", trace.Coverage, query.Coverage{Reasons: []string{
+		"route:users.list has no handles edge, so its handler is unknown",
+		"route:users.list has no authorizes edge, so its security is unknown",
+	}})
 
 	if _, err := index.RouteTrace("package:example.com/app/internal/http", query.Options{}); err == nil {
 		t.Fatal("RouteTrace accepted a non-route node")
 	}
+}
+
+func TestRouteTraceExcludesSiblingRoutes(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			graphNode("package:web", intelligence.NodePackage),
+			graphNode("route:one", intelligence.NodeRoute),
+			graphNode("route:two", intelligence.NodeRoute),
+			graphNode("handler:one", intelligence.NodeHandler),
+			graphNode("handler:two", intelligence.NodeHandler),
+			graphNode("service:users", intelligence.NodeService),
+			graphNode("permission:admin", intelligence.NodePermission),
+		},
+		Edges: []intelligence.Edge{
+			graphEdge("package:web", intelligence.EdgeDeclares, "route:one", "web/routes.go:1"),
+			graphEdge("package:web", intelligence.EdgeDeclares, "route:two", "web/routes.go:2"),
+			graphEdge("package:web", intelligence.EdgeDeclares, "handler:one", "web/routes.go:3"),
+			graphEdge("handler:one", intelligence.EdgeHandles, "route:one", "web/routes.go:1"),
+			graphEdge("route:two", intelligence.EdgeHandles, "handler:two", "web/routes.go:2"),
+			graphEdge("handler:one", intelligence.EdgeInjects, "service:users", "web/routes.go:3"),
+			graphEdge("permission:admin", intelligence.EdgeAuthorizes, "route:one", "web/routes.go:1"),
+		},
+	}
+	index := mustIndex(t, buildSnapshot(t, graph, intelligence.SnapshotMetadata{}), query.Coverage{Complete: true})
+	trace, err := index.RouteTrace("route:one", query.Options{Depth: 5})
+	if err != nil {
+		t.Fatalf("RouteTrace: %v", err)
+	}
+	want := []string{"route:one", "handler:one", "package:web", "permission:admin", "service:users"}
+	if got := itemIDs(trace.Items); !reflect.DeepEqual(got, want) {
+		t.Errorf("trace = %v, want %v", got, want)
+	}
+	checkCoverage(t, "connected route", trace.Coverage, query.Coverage{Complete: true})
 }

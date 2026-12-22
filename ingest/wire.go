@@ -126,6 +126,9 @@ func decodeJSON(data []byte, target any) error {
 	if len(data) > maxSourceBytes {
 		return fmt.Errorf("source is %d bytes; maximum is %d bytes", len(data), maxSourceBytes)
 	}
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return errors.New("source is null, not a descriptor document")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("decode JSON: %w", err)
@@ -375,6 +378,9 @@ func loadLibretto(data []byte) (intelligence.Graph, error) {
 		node, err := makeNode(raw.ID, raw.Kind, raw.Name, version, raw.Span, raw.ModuleVersion, contracts.Revision(raw.Revision), nodeOptions{libretto: true})
 		if err != nil {
 			return intelligence.Graph{}, err
+		}
+		if _, duplicate := ids[raw.ID]; duplicate {
+			return intelligence.Graph{}, fmt.Errorf("duplicate node id %q", raw.ID)
 		}
 		nodes = append(nodes, node)
 		ids[raw.ID] = node.ID

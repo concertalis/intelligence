@@ -23,7 +23,7 @@ to [Semantic Versioning](https://semver.org/).
   and linked by `references` edges to every package imported by the test
   package's `_test.go` files. Test files add no production `imports` edges or
   symbol and type nodes; with `Tests` false the output is unchanged.
-- The `query` package: `query.New` validates a snapshot graph and non-empty hash and keeps its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` answer bounded, deterministic questions with depth 3 and 100 items by default (maximums 32 and 1000, visit cap 10000). Items are ordered by distance and node ID, keep the discovering edge and repeat the coverage. Opaque checksummed cursors are bound to the snapshot, coverage, query, arguments, depth and page size. There is still no CLI, staffetta exports no messages yet, route traces are thin because http descriptors export no handler or security edges, and affected tests are candidates unless coverage is complete and every test in the graph is selected.
+- The `query` package: `query.New` validates a snapshot graph and non-empty hash and keeps its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` answer bounded, deterministic questions with depth 3 and 100 items by default (maximums 32 and 1000, visit cap 10000). Items are ordered by distance and node ID, keep the discovering edge and repeat the coverage; route traces, message topology and affected tests add a coverage reason when the graph lacks the data they need. Opaque checksummed cursors are bound to the snapshot, coverage, query, arguments, depth and page size. There is still no CLI, staffetta exports no messages yet, route traces are thin because http descriptors export no handler or security edges, and affected tests are candidates unless coverage is complete and every test in the graph is selected.
 - The `rules` package: `Parse` and `LoadFile` read a YAML architecture
   document of at most 1 MiB with strict fields, validated layers, rules,
   exemptions and suppressions, required reasons, and static detection of
@@ -33,7 +33,8 @@ to [Semantic Versioning](https://semver.org/).
   `binds` edges and bundle-to-bundle `references`, `message-handler`, and the
   always-unknown `global-service`, `constructor-injection` and
   `route-security`. Suppressed findings stay in the report, unmatched
-  suppressions become warnings, incomplete coverage never passes, and an
+  suppressions become warnings, incomplete coverage never passes, a rule with
+  nothing to check is unknown, a violation still names what was not checked, and an
   analyzed package outside every layer makes `layer-dependency` unknown.
   `Report.ShouldFail` fails only for a violation with an unsuppressed finding.
   Adds the `go.yaml.in/yaml/v3` dependency, imported only by `rules`.

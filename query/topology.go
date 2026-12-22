@@ -21,7 +21,8 @@ func sortTopologyItems(items []Item) {
 // MessageTopology returns publishers, handlers and consumers for each message
 // or event node, ordered and paged by message node ID. Connected publishes,
 // handles and consumes edges count in either direction. A graph with no
-// message or event nodes returns an empty result, not an error.
+// message or event nodes returns an empty result, not an error, and its
+// coverage names the missing messages.
 func (index *Index) MessageTopology(opts Options) (TopologyResult, error) {
 	depth, pageSize, err := resolveOptions(opts)
 	if err != nil {
@@ -81,6 +82,9 @@ func (index *Index) MessageTopology(opts Options) (TopologyResult, error) {
 		sortTopologyItems(entry.Handlers)
 		sortTopologyItems(entry.Consumers)
 		topologies = append(topologies, entry)
+	}
+	if len(index.messages) == 0 {
+		page.Coverage = withGaps(page.Coverage, "the graph has no message or event nodes, so message topology is unknown")
 	}
 	return TopologyResult{Page: page, Messages: topologies}, nil
 }

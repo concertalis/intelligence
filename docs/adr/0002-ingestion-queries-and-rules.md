@@ -1,6 +1,6 @@
 # ADR 0002: Ingestion, queries and architecture rules
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-22
 - **Deciders:** Phillarmonic Software
 - **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`
@@ -81,7 +81,7 @@ Reading rules:
   or unknown version is an error naming the source.
 - Unknown fields are ignored because a minor version may add some.
 - A source larger than 64 MiB is refused. Trailing data after the JSON value is
-  refused. An unknown node kind, an ID whose prefix does not match its kind, a
+  refused, and so is a `null` document. An unknown node kind, an ID whose prefix does not match its kind, a
   malformed span, an edge with a missing endpoint or a duplicate node are refused.
 - A bad source contributes nothing to the result graph and appends one error
   naming the source to `Result.Errors`. Other sources still load. The returned
@@ -89,7 +89,8 @@ Reading rules:
 - Libretto IDs have no kind prefix. Ingestion adds the kind prefix from each
   node's kind: `component:libretto/card`, `slot:libretto/card.body`. Edge
   endpoints are rewritten through the same node map. An edge whose endpoint
-  names no node is refused.
+  names no node is refused, and so are two nodes with the same original ID,
+  even of different kinds, because an edge could mean either.
 - A validator node's `name` is the part of its ID after the first colon; a
   validator structure has no separate name field.
 - Node fields map to the graph fields directly: `id`, `kind`, `name`,
@@ -210,8 +211,10 @@ func New(snapshot intelligence.Snapshot, coverage Coverage) (*Index, error)
 ```
 
 `New` validates the snapshot graph and requires the snapshot hash that
-`BuildSnapshot` produces. `Coverage` is copied; every query result repeats it
-unchanged.
+`BuildSnapshot` produces. `Coverage` is copied and every query result repeats
+it. `RouteTrace`, `MessageTopology` and `AffectedTests` also mark the coverage of
+their own result incomplete and add a reason when the graph lacks the data they
+need, so a caller does not have to know which descriptors are thin.
 
 **Bounds and paging.** A negative depth or page size, or one over the maximum,
 is an error. Each query also stops after `MaxVisited = 10000` explored nodes.
@@ -245,17 +248,19 @@ lexicographically smallest edge key (kind, then from, then to, then evidence)
 wins.
 
 **RouteTrace.** The traversal is outgoing edges in the usual direction, plus
-incoming `declares` edges so a route reaches the package that declares it.
-A non-route node is an error. The route itself is the distance-0 item with no
-edge. http descriptors export no handler or security edges, so a trace will
-often contain only the route, its declaring package and that package's contents;
-the result reports the caller's coverage, which should name that gap.
+incoming `declares` edges so a route reaches the package that declares it, and
+incoming `handles` and `authorizes` edges of the route itself. The trace stops at
+a package: following its contents or imports would bring in other routes and
+their handlers. A non-route node is an error. The route itself is the distance-0
+item with no edge. http descriptors export no handler or security edges, so a
+trace will often contain only the route and its declaring package. A route with
+no `handles` edge, or no `authorizes` edge, adds a coverage reason saying so.
 
 **MessageTopology.** A message/event node's publishers, handlers and consumers
 are the other endpoints of connected `publishes`, `handles` and `consumes`
 edges (in either direction), each with its edge, sorted by node ID. A graph
-with no message or event nodes returns an empty result, not an error; the
-caller's coverage should name the missing message descriptors.
+with no message or event nodes returns an empty result, not an error, and adds a
+coverage reason naming the missing messages.
 
 **Impact.** Every node follows incoming edges (things that reference, inject,
 bind, return, validate, handle, authorize, declare or import it). In addition:
@@ -267,6 +272,9 @@ bind, return, validate, handle, authorize, declare or import it). In addition:
 | `package` (only when it is the start node) | outgoing `declares` edges to the package's contents |
 | `symbol` | incoming `declares` reaches its package; incoming `imports` then reaches packages importing it; `declares` is not followed forward from those reached packages |
 
+Impact stops at a `test` node. A test that references a changed package is
+affected, but the package that declares the test is not.
+
 The analyzer does not record which function calls which, so a symbol's impact
 travels through its package and its importers rather than pretending to know
 call sites.
@@ -277,7 +285,9 @@ package to its test, or the reverse of a `references` edge from a test to an
 affected package. The depth bound covers the whole path. The result carries
 the tests ordered by distance and ID and states `Selection`: `candidate`
 unless `Coverage.Complete` is true and the full selection across all pages
-contains every `test` node in the graph, in which case it is `exhaustive`.
+contains every `test` node in the graph, in which case it is `exhaustive`. A
+graph with no `test` nodes is never `exhaustive` and adds a coverage reason. A
+changed test selects itself at distance 0 with no edge.
 Static imports cannot rule out a test that starts a program or reads a file,
 so callers treat the selection as candidates unless it is exhaustive.
 A changed package includes its own tests.
@@ -336,21 +346,25 @@ finding when the rule IDs and package names match. Suppressed findings stay in
 `Report.Rules` with `Suppression` set, and do not make `ShouldFail` true. A
 suppression that matches no finding becomes a warning in `Report.Warnings`.
 For a circular-dependency finding the package field is the lexicographically
-first node ID in the cycle.
+first node ID in the cycle, and for a message-handler finding it is the message
+or event node ID.
 
 **Rule results and coverage.** An enabled rule reports `pass`, `violation` or
 `unknown`. A violation finding has severity `error`. Every `unknown` has a
 non-empty reason saying what is missing. With incomplete coverage a rule may
 report a violation it found, but never `pass`: with no violation it reports
-`unknown` and repeats why coverage is incomplete. An analyzed package is a
-package node with a non-zero span; packages that were only imported are
-outside the rules. An analyzed package that belongs to no layer and is not
+`unknown` and repeats why coverage is incomplete. A violation also carries a
+reason when part of the rule could not be checked, so suppressing the finding
+does not hide the gap. A rule with nothing to check is `unknown`, not `pass`. An
+analyzed package is a package node with a non-zero span. A package that was only
+imported needs no layer and its own imports are unknown, but an import of it from
+an analyzed package is still checked when a layer matches it. An analyzed package that belongs to no layer and is not
 exempt makes `layer-dependency` `unknown`, not `pass`.
 
 | Rule ID | Check |
 |---|---|
-| `layer-dependency` | Follow `imports` edges between packages in layers. A violation is an import from a package in layer A to one in layer B when A may not depend on B and A and B are different layers. Evidence is the import edge's file and line. |
-| `circular-dependency` | Find a cycle through `injects` and `binds` edges, and a cycle through bundle-to-bundle `references` edges (which is how kernel `requires` is ingested). Evidence is the cycle's edge evidence. Go already refuses import cycles. |
+| `layer-dependency` | Follow `imports` edges between packages in layers. A violation is an import from a package in layer A to one in layer B when A may not depend on B and A and B are different layers. Evidence is the import edge's file and line. With no analyzed, non-exempt package the rule is `unknown`. |
+| `circular-dependency` | Find a cycle through `injects` and `binds` edges, and a cycle through bundle-to-bundle `references` edges (which is how kernel `requires` is ingested). A `binds` edge from a binding is followed backwards, because a service depends on its binding. The findings together cover every edge that lies on a cycle rather than listing every distinct cycle, which could take exponential time. Evidence is the cycle's edge evidence. With no service, binding, constructor or bundle node the rule is `unknown`. Go already refuses import cycles. |
 | `global-service` | Always `unknown`: the graph does not separate package variables from constants. |
 | `constructor-injection` | Always `unknown`: the graph does not record how services are constructed. |
 | `message-handler` | A message or event node with no connected `handles` edge is a violation. When there are no message or event nodes the rule is `unknown` (there is no message descriptor yet). |

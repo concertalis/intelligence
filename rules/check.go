@@ -125,9 +125,6 @@ func coverageIncompleteReason(coverage query.Coverage) string {
 }
 
 func makeRuleResult(rule string, findings []Finding, unknownReasons []string, coverage query.Coverage) RuleResult {
-	if len(findings) > 0 {
-		return RuleResult{Rule: rule, Status: StatusViolation, Findings: findings}
-	}
 	reasons := make([]string, 0, len(unknownReasons)+1)
 	for _, reason := range unknownReasons {
 		if strings.TrimSpace(reason) != "" {
@@ -137,10 +134,14 @@ func makeRuleResult(rule string, findings []Finding, unknownReasons []string, co
 	if !coverage.Complete {
 		reasons = append(reasons, coverageIncompleteReason(coverage))
 	}
-	if len(reasons) > 0 {
-		return RuleResult{Rule: rule, Status: StatusUnknown, Reason: strings.Join(reasons, "; ")}
+	result := RuleResult{Rule: rule, Status: StatusPass, Reason: strings.Join(reasons, "; "), Findings: findings}
+	switch {
+	case len(findings) > 0:
+		result.Status = StatusViolation
+	case len(reasons) > 0:
+		result.Status = StatusUnknown
 	}
-	return RuleResult{Rule: rule, Status: StatusPass}
+	return result
 }
 
 func checkLayerDependency(ctx *checkContext) RuleResult {
@@ -179,9 +180,6 @@ func checkLayerDependency(ctx *checkContext) RuleResult {
 		if _, ok := analyzed[fromPath]; !ok {
 			continue
 		}
-		if _, ok := analyzed[toPath]; !ok {
-			continue
-		}
 		fromLayer, fromLayered := ctx.layerOf[fromPath]
 		toLayer, toLayered := ctx.layerOf[toPath]
 		if !fromLayered || !toLayered {
@@ -205,6 +203,9 @@ func checkLayerDependency(ctx *checkContext) RuleResult {
 	slices.SortFunc(findings, compareFindings)
 
 	unknownReasons := []string{}
+	if len(analyzed) == 0 {
+		unknownReasons = append(unknownReasons, "the graph has no analyzed package that is not exempt, so no imports were checked")
+	}
 	if len(unassigned) > 0 {
 		paths := make([]string, 0, len(unassigned))
 		for path := range unassigned {
@@ -216,110 +217,188 @@ func checkLayerDependency(ctx *checkContext) RuleResult {
 	return makeRuleResult(ruleLayerDependency, findings, unknownReasons, ctx.coverage)
 }
 
-func checkCircularDependency(ctx *checkContext) RuleResult {
-	var injectsAndBinds []intelligence.Edge
-	var bundleReferences []intelligence.Edge
-	for _, edge := range ctx.graph.Edges {
-		switch edge.Kind {
-		case intelligence.EdgeInjects, intelligence.EdgeBinds:
-			injectsAndBinds = append(injectsAndBinds, edge)
-		case intelligence.EdgeReferences:
-			fromNode, fromOK := ctx.nodes[edge.From]
-			toNode, toOK := ctx.nodes[edge.To]
-			if fromOK && toOK && fromNode.Kind == intelligence.NodeBundle && toNode.Kind == intelligence.NodeBundle {
-				bundleReferences = append(bundleReferences, edge)
-			}
-		}
-	}
-	findings := findCycles(injectsAndBinds, "injects and binds")
-	findings = append(findings, findCycles(bundleReferences, "bundle references")...)
-	slices.SortFunc(findings, compareFindings)
-	return makeRuleResult(ruleCircularDependency, findings, nil, ctx.coverage)
+// dependencyArc is one step of a dependency path and the edge that proves it.
+type dependencyArc struct {
+	from string
+	to   string
+	edge intelligence.Edge
 }
 
-func findCycles(edges []intelligence.Edge, label string) []Finding {
-	outgoing := make(map[string][]intelligence.Edge)
-	for _, edge := range edges {
-		outgoing[edge.From] = append(outgoing[edge.From], edge)
-	}
-	starts := make([]string, 0, len(outgoing))
-	for start := range outgoing {
-		starts = append(starts, start)
-	}
-	slices.Sort(starts)
-	for _, list := range outgoing {
-		slices.SortFunc(list, compareEdges)
+func checkCircularDependency(ctx *checkContext) RuleResult {
+	checkable := false
+	for _, node := range ctx.graph.Nodes {
+		switch node.Kind {
+		case intelligence.NodeBinding, intelligence.NodeBundle, intelligence.NodeConstructor, intelligence.NodeService:
+			checkable = true
+		}
 	}
 
-	seen := make(map[string]struct{})
-	var findings []Finding
-	for _, start := range starts {
-		pathNodes := []string{start}
-		pathEdges := make([]intelligence.Edge, 0)
-		onPath := map[string]struct{}{start: {}}
-		var walk func(current string)
-		walk = func(current string) {
-			for _, edge := range outgoing[current] {
-				next := edge.To
-				if next == start {
-					cycleEdges := make([]intelligence.Edge, len(pathEdges)+1)
-					copy(cycleEdges, pathEdges)
-					cycleEdges[len(pathEdges)] = edge
-					cycleNodes := make([]string, len(pathNodes))
-					copy(cycleNodes, pathNodes)
-					packageID := cycleNodes[0]
-					for _, id := range cycleNodes[1:] {
-						if id < packageID {
-							packageID = id
-						}
-					}
-					evidence := make([]string, len(cycleEdges))
-					for i, cycleEdge := range cycleEdges {
-						evidence[i] = cycleEdge.Evidence
-					}
-					message := "circular dependency through " + label + ": " +
-						strings.Join(append(cycleNodes, start), " -> ")
-					key := packageID + "\x00" + message + "\x00" + strings.Join(evidence, "\x00")
-					if _, duplicate := seen[key]; !duplicate {
-						seen[key] = struct{}{}
-						findings = append(findings, Finding{
-							Rule:     ruleCircularDependency,
-							Severity: SeverityError,
-							Message:  message,
-							Evidence: evidence,
-							Package:  packageID,
-						})
-					}
-					continue
-				}
-				if next < start {
-					continue
-				}
-				if _, seenOnPath := onPath[next]; seenOnPath {
-					continue
-				}
-				onPath[next] = struct{}{}
-				pathNodes = append(pathNodes, next)
-				pathEdges = append(pathEdges, edge)
-				walk(next)
-				pathEdges = pathEdges[:len(pathEdges)-1]
-				pathNodes = pathNodes[:len(pathNodes)-1]
-				delete(onPath, next)
+	var services []dependencyArc
+	var bundles []dependencyArc
+	for _, edge := range ctx.graph.Edges {
+		arc := dependencyArc{from: edge.From, to: edge.To, edge: edge}
+		switch edge.Kind {
+		case intelligence.EdgeInjects:
+			services = append(services, arc)
+		case intelligence.EdgeBinds:
+			// A binding both binds its own service and injects the services it
+			// needs. A service therefore depends on its binding, against the
+			// direction of the binds edge.
+			if ctx.nodes[edge.From].Kind == intelligence.NodeBinding {
+				arc.from, arc.to = edge.To, edge.From
+			}
+			services = append(services, arc)
+		case intelligence.EdgeReferences:
+			if ctx.nodes[edge.From].Kind == intelligence.NodeBundle && ctx.nodes[edge.To].Kind == intelligence.NodeBundle {
+				bundles = append(bundles, arc)
 			}
 		}
-		walk(start)
+	}
+	findings := findCycles(services, "injects and binds")
+	findings = append(findings, findCycles(bundles, "bundle references")...)
+	slices.SortFunc(findings, compareFindings)
+
+	var unknownReasons []string
+	if !checkable {
+		unknownReasons = append(unknownReasons, "the graph has no service, binding, constructor or bundle nodes; no container or kernel descriptor is available")
+	}
+	return makeRuleResult(ruleCircularDependency, findings, unknownReasons, ctx.coverage)
+}
+
+// findCycles reports enough cycles to cover every arc that lies on one, each the
+// shortest through its first uncovered arc. Listing every distinct cycle would
+// take exponential time on a densely linked graph.
+func findCycles(arcs []dependencyArc, label string) []Finding {
+	arcs = slices.Clone(arcs)
+	slices.SortFunc(arcs, compareArcs)
+	outgoing := make(map[string][]dependencyArc)
+	for _, arc := range arcs {
+		outgoing[arc.from] = append(outgoing[arc.from], arc)
+	}
+	components := cyclicComponents(arcs, outgoing)
+
+	covered := make(map[[2]string]struct{})
+	var findings []Finding
+	for _, arc := range arcs {
+		if components[arc.from] != components[arc.to] {
+			continue
+		}
+		if _, done := covered[[2]string{arc.from, arc.to}]; done {
+			continue
+		}
+		cycle := append([]dependencyArc{arc}, shortestPath(arc.to, arc.from, outgoing, components)...)
+		for _, step := range cycle {
+			covered[[2]string{step.from, step.to}] = struct{}{}
+		}
+		findings = append(findings, cycleFinding(cycle, label))
 	}
 	return findings
 }
 
-func compareEdges(left, right intelligence.Edge) int {
-	if c := strings.Compare(left.To, right.To); c != 0 {
+// cyclicComponents numbers the strongly connected components with Tarjan's
+// algorithm. An arc lies on a cycle exactly when both ends share a component.
+func cyclicComponents(arcs []dependencyArc, outgoing map[string][]dependencyArc) map[string]int {
+	order := make(map[string]int)
+	low := make(map[string]int)
+	components := make(map[string]int)
+	var stack []string
+	var visit func(node string)
+	visit = func(node string) {
+		order[node] = len(order) + 1
+		low[node] = order[node]
+		stack = append(stack, node)
+		for _, arc := range outgoing[node] {
+			if _, seen := order[arc.to]; !seen {
+				visit(arc.to)
+				low[node] = min(low[node], low[arc.to])
+			} else if _, closed := components[arc.to]; !closed {
+				low[node] = min(low[node], order[arc.to])
+			}
+		}
+		if low[node] != order[node] {
+			return
+		}
+		for {
+			last := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			components[last] = order[node]
+			if last == node {
+				return
+			}
+		}
+	}
+	for _, arc := range arcs {
+		if _, seen := order[arc.from]; !seen {
+			visit(arc.from)
+		}
+	}
+	return components
+}
+
+// shortestPath returns the arcs from start to goal, which share a component. It
+// is empty when they are the same node.
+func shortestPath(start, goal string, outgoing map[string][]dependencyArc, components map[string]int) []dependencyArc {
+	arrival := map[string]dependencyArc{start: {}}
+	queue := []string{start}
+	for head := 0; head < len(queue); head++ {
+		if _, found := arrival[goal]; found {
+			break
+		}
+		for _, arc := range outgoing[queue[head]] {
+			if components[arc.to] != components[goal] {
+				continue
+			}
+			if _, seen := arrival[arc.to]; seen {
+				continue
+			}
+			arrival[arc.to] = arc
+			queue = append(queue, arc.to)
+		}
+	}
+	var path []dependencyArc
+	for node := goal; node != start; node = arrival[node].from {
+		path = append(path, arrival[node])
+	}
+	slices.Reverse(path)
+	return path
+}
+
+// cycleFinding describes cycle starting from its lexicographically first node.
+func cycleFinding(cycle []dependencyArc, label string) Finding {
+	first := 0
+	for i, arc := range cycle {
+		if arc.from < cycle[first].from {
+			first = i
+		}
+	}
+	names := make([]string, 0, len(cycle)+1)
+	evidence := make([]string, 0, len(cycle))
+	for i := range cycle {
+		arc := cycle[(first+i)%len(cycle)]
+		names = append(names, arc.from)
+		evidence = append(evidence, arc.edge.Evidence)
+	}
+	names = append(names, names[0])
+	return Finding{
+		Rule:     ruleCircularDependency,
+		Severity: SeverityError,
+		Message:  "circular dependency through " + label + ": " + strings.Join(names, " -> "),
+		Evidence: evidence,
+		Package:  names[0],
+	}
+}
+
+func compareArcs(left, right dependencyArc) int {
+	if c := strings.Compare(left.from, right.from); c != 0 {
 		return c
 	}
-	if c := strings.Compare(string(left.Kind), string(right.Kind)); c != 0 {
+	if c := strings.Compare(left.to, right.to); c != 0 {
 		return c
 	}
-	return strings.Compare(left.Evidence, right.Evidence)
+	if c := strings.Compare(string(left.edge.Kind), string(right.edge.Kind)); c != 0 {
+		return c
+	}
+	return strings.Compare(left.edge.Evidence, right.edge.Evidence)
 }
 
 func compareFindings(left, right Finding) int {
@@ -393,6 +472,7 @@ func checkMessageHandler(ctx *checkContext) RuleResult {
 			Severity: SeverityError,
 			Message:  fmt.Sprintf("%s %s has no connected handles edge", node.Kind, node.ID),
 			Evidence: []string{nodeEvidence(node)},
+			Package:  node.ID,
 		})
 	}
 	return makeRuleResult(ruleMessageHandler, findings, nil, ctx.coverage)

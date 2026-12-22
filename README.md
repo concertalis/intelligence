@@ -33,7 +33,7 @@ architecture rules:
 - **Bounded queries.** `query.New` indexes a validated snapshot with its
   coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`,
   `Impact` and `AffectedTests` order results by distance and node ID, carry the
-  discovering edge, repeat the coverage and page with opaque cursors bound to
+  discovering edge, repeat the coverage, name data the graph lacks and page with opaque cursors bound to
   the snapshot, coverage, query and options. Defaults are depth 3 and page size
   100, with maximums of 32 and 1000 and a visit cap of 10000.
 - **Architecture rules.** `rules.Parse` and `rules.LoadFile` read a YAML
@@ -46,7 +46,8 @@ architecture rules:
   connected handler, and `global-service`, `constructor-injection` and
   `route-security` stay unknown because the graph cannot prove them.
   Suppressed findings stay in the report, unmatched suppressions become
-  warnings, incomplete coverage never passes and `Report.ShouldFail` fails only
+  warnings, incomplete coverage never passes, a rule with nothing to check is
+  unknown and `Report.ShouldFail` fails only
   for an unsuppressed violation.
 - **Conformance checks and examples.** The importable `conformance` package
   checks a graph produced by an extractor, and checked examples run as tests

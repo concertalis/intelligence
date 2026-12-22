@@ -473,3 +473,62 @@ func TestAffectedTestsDepthCoversWholePath(t *testing.T) {
 		}
 	})
 }
+
+func TestImpactStopsAtTests(t *testing.T) {
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			graphNode("package:a", intelligence.NodePackage),
+			graphNode("package:b", intelligence.NodePackage),
+			graphNode("package:c", intelligence.NodePackage),
+			graphNode("test:b.TestB", intelligence.NodeTest),
+			graphNode("test:c.TestC", intelligence.NodeTest),
+		},
+		Edges: []intelligence.Edge{
+			graphEdge("package:b", intelligence.EdgeDeclares, "test:b.TestB", "b/b_test.go:5 declares TestB"),
+			graphEdge("test:b.TestB", intelligence.EdgeReferences, "package:a", "b/b_test.go:3 imports a"),
+			graphEdge("package:c", intelligence.EdgeImports, "package:b", "c/c.go:3 imports b"),
+			graphEdge("package:c", intelligence.EdgeDeclares, "test:c.TestC", "c/c_test.go:5 declares TestC"),
+		},
+	}
+	index := mustIndex(t, buildSnapshot(t, graph, intelligence.SnapshotMetadata{}), query.Coverage{Complete: true})
+
+	impact, err := index.Impact("package:a", query.Options{Depth: 5})
+	if err != nil {
+		t.Fatalf("Impact: %v", err)
+	}
+	if got, want := itemIDs(impact.Items), []string{"test:b.TestB"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("impact of a = %v, want only the test that uses it: %v", got, want)
+	}
+	affected, err := index.AffectedTests("package:a", query.Options{Depth: 5})
+	if err != nil {
+		t.Fatalf("AffectedTests: %v", err)
+	}
+	if got, want := itemIDs(affected.Tests), []string{"test:b.TestB"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("tests affected by a = %v, want %v", got, want)
+	}
+
+	self, err := index.AffectedTests("test:b.TestB", query.Options{})
+	if err != nil {
+		t.Fatalf("AffectedTests of a test: %v", err)
+	}
+	if got, want := itemIDs(self.Tests), []string{"test:b.TestB"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("tests affected by a changed test = %v, want itself", got)
+	}
+	if self.Tests[0].Distance != 0 {
+		t.Errorf("distance = %d, want 0", self.Tests[0].Distance)
+	}
+	checkItemEdge(t, self.Tests[0], nil)
+}
+
+func TestAffectedTestsWithoutTestNodesIsNotExhaustive(t *testing.T) {
+	graph := intelligence.Graph{Nodes: []intelligence.Node{graphNode("package:a", intelligence.NodePackage)}}
+	index := mustIndex(t, buildSnapshot(t, graph, intelligence.SnapshotMetadata{}), query.Coverage{Complete: true})
+	result, err := index.AffectedTests("package:a", query.Options{})
+	if err != nil {
+		t.Fatalf("AffectedTests: %v", err)
+	}
+	if result.Selection != query.SelectionCandidate {
+		t.Errorf("Selection = %q, want candidate when no tests were loaded", result.Selection)
+	}
+	checkCoverage(t, "no tests", result.Coverage, query.Coverage{Reasons: []string{"the graph has no test nodes, so affected tests are unknown"}})
+}

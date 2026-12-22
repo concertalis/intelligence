@@ -81,11 +81,7 @@ func ExampleIndex_RouteTrace() {
 			exampleEdge("package:example.com/app/internal/http", intelligence.EdgeDeclares, "route:users.create", "internal/http/routes.go:12 declares users.create"),
 		},
 	}
-	coverage := query.Coverage{
-		Complete: false,
-		Reasons:  []string{"http descriptors export no handler or security edges"},
-	}
-	index, err := query.New(exampleSnapshot(graph), coverage)
+	index, err := query.New(exampleSnapshot(graph), query.Coverage{Complete: true})
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -103,11 +99,16 @@ func ExampleIndex_RouteTrace() {
 		fmt.Printf("distance %d: %s via %s %s -> %s\n",
 			item.Distance, item.Node.ID, item.Edge.Kind, item.Edge.From, item.Edge.To)
 	}
-	fmt.Println("coverage:", result.Coverage.Complete, result.Coverage.Reasons)
+	fmt.Println("coverage complete:", result.Coverage.Complete)
+	for _, reason := range result.Coverage.Reasons {
+		fmt.Println("missing:", reason)
+	}
 	// Output:
 	// distance 0: route:users.create
 	// distance 1: package:example.com/app/internal/http via declares package:example.com/app/internal/http -> route:users.create
-	// coverage: false [http descriptors export no handler or security edges]
+	// coverage complete: false
+	// missing: route:users.create has no handles edge, so its handler is unknown
+	// missing: route:users.create has no authorizes edge, so its security is unknown
 }
 
 func ExampleIndex_AffectedTests() {
