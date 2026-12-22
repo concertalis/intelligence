@@ -2,6 +2,7 @@ package intelligence
 
 import (
 	"regexp"
+	"strings"
 
 	"github.com/concertalis/contracts"
 )
@@ -9,25 +10,40 @@ import (
 // RedactionMarker replaces a value removed from a snapshot.
 const RedactionMarker = "[REDACTED]"
 
-// assignmentKeyPattern matches a secret-like key, optionally prefixed by underscore- or
-// hyphen-separated segments such as db_password, DB_PASSWORD or my-api-key.
-const assignmentKeyPattern = `(?:[A-Za-z0-9]+[_-])*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credential|credentials|authorization|auth|cookie|session[_-]?secret)`
-
-// assignmentValuePattern matches a value, including an already redacted one so redaction
-// stays idempotent.
+// assignmentValuePattern matches a value, including an already redacted one so
+// redaction stays idempotent.
 const assignmentValuePattern = `("\[REDACTED\]"|'\[REDACTED\]'|\[REDACTED\]|"[^"]*"|'[^']*'|[^\s,;&"'\]]*)`
 
-// secretAssignEquals matches an equals assignment. An equals after a
-// secret-like key is an assignment even when the key follows a slash, as in
-// secrets/password=hunter2; the delimiter may not be a word character so
-// db_password and DB_PASSWORD keep their full key.
-var secretAssignEquals = regexp.MustCompile(`(?i)(^|[^A-Za-z0-9_])(` + assignmentKeyPattern + `)\b(\s*=\s*)` + assignmentValuePattern)
+// assignmentValueAt anchors assignmentValuePattern at the start of a value.
+var assignmentValueAt = regexp.MustCompile(`^` + assignmentValuePattern)
 
-// secretAssignColon matches a colon assignment. The key must start at the
-// beginning of the string or after a delimiter that is neither a word
-// character nor a path separator, so route segments such as /token:refresh and
-// /access_token:refresh are left alone, while db_password: hunter2 matches.
-var secretAssignColon = regexp.MustCompile(`(?i)(^|[^/\w])(` + assignmentKeyPattern + `)\b("?\s*:\s*)` + assignmentValuePattern)
+// assignmentKeyWords are the secret-like suffixes a key may end with. Compound
+// names are listed so api_key, private-key and apikey match as a whole rather
+// than relying on a bare "key".
+var assignmentKeyWords = []string{
+	"authorization",
+	"credentials",
+	"credential",
+	"sessionsecret",
+	"session_secret",
+	"session-secret",
+	"privatekey",
+	"private_key",
+	"private-key",
+	"accesskey",
+	"access_key",
+	"access-key",
+	"apikey",
+	"api_key",
+	"api-key",
+	"password",
+	"passwd",
+	"secret",
+	"token",
+	"cookie",
+	"auth",
+	"pwd",
+}
 
 var (
 	pemPrivateKey  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)`)
@@ -54,19 +70,158 @@ func redactString(s string) string {
 	return s
 }
 
+// redactSecretAssignments redacts secret-like assignments in s. An equals sign
+// after a secret-like key is always an assignment. A colon is an assignment
+// when followed by whitespace, or when it is outside a path segment; a colon
+// with no whitespace inside a path segment, such as /token:refresh or
+// /my-token:refresh, is a route action and stays intact. A camelCase key such
+// as dbPassword only counts at a lower-to-upper boundary and only before "=" or
+// ":" plus whitespace, so node IDs containing Go type names are not changed.
 func redactSecretAssignments(s string) string {
-	s = redactWith(s, secretAssignEquals)
-	return redactWith(s, secretAssignColon)
+	var replacements []redactionSpan
+	for i := 0; i < len(s); {
+		ch := s[i]
+		if ch != '=' && ch != ':' {
+			i++
+			continue
+		}
+		keyStart, keyEnd, ok := assignmentKeyBefore(s, i)
+		if !ok {
+			i++
+			continue
+		}
+		key := s[keyStart:keyEnd]
+		colonSpace := ch == ':' && i+1 < len(s) && isRedactionSpace(s[i+1])
+		matched, camel := secretAssignmentKey(key, ch == '=', colonSpace)
+		if !matched {
+			i++
+			continue
+		}
+		if ch == ':' && !colonSpace && (camel || inPathSegment(s, keyStart)) {
+			i++
+			continue
+		}
+		valueStart := i + 1
+		for valueStart < len(s) && isRedactionSpace(s[valueStart]) {
+			valueStart++
+		}
+		value := assignmentValueAt.FindString(s[valueStart:])
+		valueEnd := valueStart + len(value)
+		if isRedactedValue(value) {
+			if valueEnd > i {
+				i = valueEnd
+			} else {
+				i++
+			}
+			continue
+		}
+		replacements = append(replacements, redactionSpan{start: valueStart, end: valueEnd})
+		if valueEnd > i {
+			i = valueEnd
+		} else {
+			i++
+		}
+	}
+	if len(replacements) == 0 {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	last := 0
+	for _, span := range replacements {
+		b.WriteString(s[last:span.start])
+		b.WriteString(RedactionMarker)
+		last = span.end
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
-func redactWith(s string, re *regexp.Regexp) string {
-	return re.ReplaceAllStringFunc(s, func(match string) string {
-		groups := re.FindStringSubmatch(match)
-		if len(groups) < 5 || isRedactedValue(groups[4]) {
-			return match
+type redactionSpan struct {
+	start int
+	end   int
+}
+
+// assignmentKeyBefore returns the key token ending immediately before the
+// separator at sep. Whitespace before the separator and, for a colon, a closing
+// double quote after the key are skipped. It reports false when no key precedes
+// the separator, as with the colon after a closing brace.
+func assignmentKeyBefore(s string, sep int) (int, int, bool) {
+	end := sep
+	for end > 0 && isRedactionSpace(s[end-1]) {
+		end--
+	}
+	if s[sep] == ':' && end > 0 && s[end-1] == '"' {
+		end--
+	}
+	start := end
+	for start > 0 && isAssignmentKeyChar(s[start-1]) {
+		start--
+	}
+	if start == end {
+		return 0, 0, false
+	}
+	return start, end, true
+}
+
+// secretAssignmentKey reports whether key is secret-like. A keyword at the
+// start of the key or after an underscore, hyphen or dot is accepted in any
+// case. A keyword attached to a lower-case letter is a camelCase key only when
+// it starts with an upper-case letter, and camelCase keys are accepted only
+// before "=" or ":" plus whitespace.
+func secretAssignmentKey(key string, equals, colonSpace bool) (bool, bool) {
+	camelAllowed := equals || colonSpace
+	for _, word := range assignmentKeyWords {
+		if len(key) < len(word) || !strings.EqualFold(key[len(key)-len(word):], word) {
+			continue
 		}
-		return groups[1] + groups[2] + groups[3] + RedactionMarker
-	})
+		start := len(key) - len(word)
+		if start == 0 {
+			return true, false
+		}
+		prev := key[start-1]
+		if prev == '_' || prev == '-' || prev == '.' {
+			return true, false
+		}
+		if isASCIILower(prev) && isASCIIUpper(key[start]) {
+			return camelAllowed, true
+		}
+	}
+	return false, false
+}
+
+// inPathSegment reports whether the key starting at keyStart sits inside a path
+// segment: the text after the preceding slash up to the key contains none of
+// the characters that end a path segment.
+func inPathSegment(s string, keyStart int) bool {
+	slash := strings.LastIndexByte(s[:keyStart], '/')
+	if slash < 0 {
+		return false
+	}
+	segment := s[slash+1 : keyStart]
+	for i := 0; i < len(segment); i++ {
+		switch segment[i] {
+		case ' ', '\t', '\n', '\f', '\r', '"', '\'', '/', '?', '#', '&', '=', ',', ';', ':':
+			return false
+		}
+	}
+	return true
+}
+
+func isAssignmentKeyChar(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-' || c == '.'
+}
+
+func isRedactionSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
+}
+
+func isASCIILower(c byte) bool {
+	return c >= 'a' && c <= 'z'
+}
+
+func isASCIIUpper(c byte) bool {
+	return c >= 'A' && c <= 'Z'
 }
 
 func isRedactedValue(value string) bool {
