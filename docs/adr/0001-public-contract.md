@@ -289,30 +289,41 @@ double-apply. Secret-like keys may carry leading underscores, underscore-,
 hyphen- or dot-separated prefixes, or a camelCase suffix, so `_password`,
 `__token`, `db_password`, `DB_PASSWORD`, `db.password`, `dbPassword`,
 `accessToken`, `dbPassword: hunter2` and `db_password: hunter2` are recognised,
-while `compassword=x` and `tokenizer=x` are not. An `=` after a secret-like key
-is always an assignment, even after a slash, so `secrets/password=hunter2`,
-`a/db-password=hunter2`, `db.password=hunter2` and
-`https://h/x?token=hunter2` are redacted. A `:` followed by whitespace is always
-an assignment, even inside a path, so `secrets/password: hunter2` and
-`a/db-password: hunter2` are redacted. A `:` with no whitespace after it is not
-an assignment when the key sits inside a path segment: the text after the
-preceding `/` up to the key contains no whitespace, quote, `/`, `?`, `#`, `&`,
-`=`, `,`, `;` or `:`. That preserves `route:/token:refresh`,
-`route:POST /token:refresh`, `route:POST /token:revoke`,
-`route:POST /access_token:refresh`, `route:POST /my-token:refresh`,
-`route:POST /my-token:revoke`, `route:POST /refresh-token:rotate`,
-`route:POST /v1/user-api-key:rotate`, `route:POST /v1.token:refresh`,
-`/token:refresh`, `/access_token:refresh` and `/{token}:refresh` instead of
-merging distinct routes into duplicate node IDs, while `token:abc123` is still
-redacted. A camelCase key counts only at a lower-to-upper boundary (`dbPassword`)
-and only before `=` or before `:` plus whitespace, so node IDs containing Go
-type names are not changed. The route-path rule was added after review: the
-earlier word-boundary match redacted `route:/token:refresh` and
-`route:/token:revoke` to the same ID, producing duplicate nodes and failing
-`BuildSnapshot` validation; the second pass added slash-`=` and prefixed keys,
-and the third replaced the assignment regex with a code check for path segments,
-leading underscores and camelCase. The existing golden snapshot output is
-unchanged.
+while `compassword=x`, `COMPASSWORD=x` and `tokenizer=x` are not. A keyword may
+also follow a capital letter or a digit when the keyword starts with a capital
+and contains a lower-case letter, so `DBPassword`, `AWSSecret`, `AWSAPIKey` and
+`db2Password` are recognised, `COMPASSWORD` is not, and `OAuth` is excluded by
+name. An `=` after a secret-like key is always an assignment, even after a
+slash, so `secrets/password=hunter2`, `a/db-password=hunter2`,
+`db.password=hunter2` and `https://h/x?token=hunter2` are redacted. A `:`
+followed by whitespace is always an assignment, even inside a path, so
+`secrets/password: hunter2` and `a/db-password: hunter2` are redacted. A `:`
+with no whitespace after it is not an assignment when the key sits inside a
+path segment: the text after the preceding `/` up to the key contains no
+whitespace, quote, `/`, `?`, `#`, `&`, `=`, `,`, `;` or `:`. That preserves
+`route:/token:refresh`, `route:POST /token:refresh`,
+`route:POST /token:revoke`, `route:POST /access_token:refresh`,
+`route:POST /my-token:refresh`, `route:POST /my-token:revoke`,
+`route:POST /refresh-token:rotate`, `route:POST /v1/user-api-key:rotate`,
+`route:POST /v1.token:refresh`, `/token:refresh`, `/access_token:refresh` and
+`/{token}:refresh` instead of merging distinct routes into duplicate node IDs,
+while `token:abc123` is still redacted. A quoted key closed by a `"` or `'`
+before `:` or `=` is an assignment with or without whitespace, with the
+camelCase rule applied, so `"secrets/password":"hunter2"`,
+`{"dbPassword":"hunter2"}`, `'token': 'hunter2'` and
+`"password" = "hunter2"` are redacted; a quoted key whose text starts with `/`
+is a route used as a map key and stays intact, so `{"/token":"POST"}` and
+`{"/my-token":"POST"}` are preserved. A camelCase key counts only at a
+lower-to-upper boundary (`dbPassword`) or after a capital letter or digit as
+described above, and only before `=`, a quoted key, or `:` plus whitespace, so
+node IDs containing Go type names such as `field:pkg.DBPassword:json` are not
+changed. The route-path rule was added after review: the earlier word-boundary
+match redacted `route:/token:refresh` and `route:/token:revoke` to the same ID,
+producing duplicate nodes and failing `BuildSnapshot` validation; the second
+pass added slash-`=` and prefixed keys, the third replaced the assignment regex
+with a code check for path segments, leading underscores and camelCase, and the
+fourth added quoted keys and capital- or digit-prefixed keywords. The existing
+golden snapshot output is unchanged.
 
 **Node metadata.** Per section 4, the schema version, source span, module
 version and revision arrive with the extractor rather than as empty fields in

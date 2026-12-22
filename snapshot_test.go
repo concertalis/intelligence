@@ -306,6 +306,23 @@ func TestRedactionIdempotent(t *testing.T) {
 		"token:abc123",
 		"token: " + intelligence.RedactionMarker,
 		`password="` + intelligence.RedactionMarker + `"`,
+		`"secrets/password":"hunter2"`,
+		`{"dbPassword":"hunter2"}`,
+		`'token': 'hunter2'`,
+		`"password" = "hunter2"`,
+		"DBPassword=hunter2",
+		"AWSSecret: hunter2",
+		"AWSAPIKey=hunter2",
+		"db2Password=hunter2",
+		`{"/token":"POST"}`,
+		`{"/my-token":"POST"}`,
+		"field:pkg.DBPassword:json",
+		"OAuth=x",
+		"OAuth: enabled",
+		"COMPASSWORD=x",
+		"/my-token:refresh",
+		"/v1.token:refresh",
+		"/{token}:refresh",
 	}
 	for _, input := range cases {
 		t.Run(input, func(t *testing.T) {
@@ -404,6 +421,23 @@ func TestRedactSecrets(t *testing.T) {
 		{"github token", "ghp_0123456789abcdefghij0123456789", "ghp_0123456789abcdefghij0123456789", intelligence.RedactionMarker},
 		{"api token", "sk-0123456789abcdefghij", "sk-0123456789abcdefghij", intelligence.RedactionMarker},
 		{"ordinary evidence", "internal/app/service.go:12 uses package", "internal/app/service.go:12 uses package", "internal/app/service.go:12 uses package"},
+		{"quoted slash key", `"secrets/password":"hunter2"`, "hunter2", `"secrets/password":` + intelligence.RedactionMarker},
+		{"quoted camel case key", `{"dbPassword":"hunter2"}`, "hunter2", `{"dbPassword":` + intelligence.RedactionMarker + `}`},
+		{"single quoted key", `'token': 'hunter2'`, "hunter2", `'token': ` + intelligence.RedactionMarker},
+		{"quoted key before equals", `"password" = "hunter2"`, "hunter2", `"password" = ` + intelligence.RedactionMarker},
+		{"upper prefixed camel case password", "DBPassword=hunter2", "hunter2", "DBPassword=" + intelligence.RedactionMarker},
+		{"upper prefixed camel case colon", "AWSSecret: hunter2", "hunter2", "AWSSecret: " + intelligence.RedactionMarker},
+		{"upper prefixed api key suffix", "AWSAPIKey=hunter2", "hunter2", "AWSAPIKey=" + intelligence.RedactionMarker},
+		{"digit prefixed camel case password", "db2Password=hunter2", "hunter2", "db2Password=" + intelligence.RedactionMarker},
+		{"quoted slash map key", `{"/token":"POST"}`, `{"/token":"POST"}`, `{"/token":"POST"}`},
+		{"quoted hyphenated slash map key", `{"/my-token":"POST"}`, `{"/my-token":"POST"}`, `{"/my-token":"POST"}`},
+		{"not an assignment dotted camel case colon", "field:pkg.DBPassword:json", "field:pkg.DBPassword:json", "field:pkg.DBPassword:json"},
+		{"not an assignment OAuth equals", "OAuth=x", "OAuth=x", "OAuth=x"},
+		{"not an assignment OAuth colon", "OAuth: enabled", "OAuth: enabled", "OAuth: enabled"},
+		{"not an assignment upper compressed password", "COMPASSWORD=x", "COMPASSWORD=x", "COMPASSWORD=x"},
+		{"hyphenated token path refresh", "/my-token:refresh", "/my-token:refresh", "/my-token:refresh"},
+		{"dotted token path refresh", "/v1.token:refresh", "/v1.token:refresh", "/v1.token:refresh"},
+		{"braced token path refresh", "/{token}:refresh", "/{token}:refresh", "/{token}:refresh"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -419,10 +453,58 @@ func TestRedactSecrets(t *testing.T) {
 			if tc.want != tc.input && bytes.Contains(data, []byte(tc.secret)) {
 				t.Errorf("snapshot leaks %q:\n%s", tc.secret, data)
 			}
-			if !bytes.Contains(data, []byte(tc.want)) {
-				t.Errorf("snapshot does not contain %q:\n%s", tc.want, data)
+			evidence := snapshot.Graph.Edges[0].Evidence
+			if !strings.Contains(evidence, tc.want) {
+				t.Errorf("snapshot evidence %q does not contain %q:\n%s", evidence, tc.want, data)
 			}
 		})
+	}
+}
+
+func TestRedactionIdempotentGenerated(t *testing.T) {
+	t.Parallel()
+
+	keys := []string{
+		"password", "token", "secret", "api_key", "dbPassword", "DBPassword",
+		"AWSSecret", "AWSAPIKey", "db2Password", "OAuth", "compassword",
+		"tokenizer", "/token", "my-token", "v1.token", "{token}", "secrets/password",
+	}
+	prefixes := []string{"", "secrets/", "route:POST /", "field:pkg."}
+	quotes := []string{"", `"`, "'"}
+	separators := []string{"=", ":", ": ", " = "}
+	values := []string{
+		"hunter2",
+		`"hunter2"`,
+		"'hunter2'",
+		intelligence.RedactionMarker,
+		`"` + intelligence.RedactionMarker + `"`,
+	}
+	for _, key := range keys {
+		for _, prefix := range prefixes {
+			for _, quote := range quotes {
+				for _, sep := range separators {
+					for _, value := range values {
+						input := quote + prefix + key + quote + sep + value
+						first, err := intelligence.BuildSnapshot(evidenceGraph(input), snapshotMetadata())
+						if err != nil {
+							t.Fatalf("BuildSnapshot first for %q: %v", input, err)
+						}
+						firstEvidence := first.Graph.Edges[0].Evidence
+						second, err := intelligence.BuildSnapshot(evidenceGraph(firstEvidence), snapshotMetadata())
+						if err != nil {
+							t.Fatalf("BuildSnapshot second for %q: %v", input, err)
+						}
+						secondEvidence := second.Graph.Edges[0].Evidence
+						if secondEvidence != firstEvidence {
+							t.Errorf("redaction is not idempotent for %q: first %q, second %q", input, firstEvidence, secondEvidence)
+						}
+						if second.Hash != first.Hash {
+							t.Errorf("redaction changed the hash for %q: %s != %s", input, first.Hash, second.Hash)
+						}
+					}
+				}
+			}
+		}
 	}
 }
 

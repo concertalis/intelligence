@@ -46,10 +46,15 @@ to [Semantic Versioning](https://semver.org/).
   (`secrets/password=hunter2`, `a/db-password=hunter2`,
   `db.password=hunter2`), colon assignments followed by whitespace even in
   paths (`secrets/password: hunter2`, `a/db-password: hunter2`), underscore-
-  prefixed keys (`_password`, `__token`) and camelCase keys (`dbPassword`,
-  `accessToken`), while leaving `compassword=x` and `tokenizer=x` alone.
-  Redacting an already redacted value is a no-op and does not grow or duplicate
-  the redaction marker.
+  prefixed keys (`_password`, `__token`), camelCase keys (`dbPassword`,
+  `accessToken`), capital- or digit-prefixed camelCase keywords (`DBPassword`,
+  `AWSSecret`, `AWSAPIKey`, `db2Password`) and quoted keys before `:` or `=`
+  with or without whitespace (`"secrets/password":"hunter2"`,
+  `{"dbPassword":"hunter2"}`, `'token': 'hunter2'`, `"password" = "hunter2"`),
+  while leaving `compassword=x`, `COMPASSWORD=x`, `tokenizer=x`, `OAuth`,
+  quoted route map keys (`{"/token":"POST"}`, `{"/my-token":"POST"}`) and
+  `field:pkg.DBPassword:json` alone. Redacting an already redacted value is a
+  no-op and does not grow or duplicate the redaction marker.
 
 ## [0.1.0] - 2026-12-03
 
