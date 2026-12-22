@@ -4,13 +4,26 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/concertalis/contracts"
 )
 
 // Node is one entity in the graph.
+//
+// ID, kind and name are the v0.1.0 fields. SchemaVersion, SourceSpan,
+// ModuleVersion and Revision were added for extractors that can supply the
+// analysis target and declaration site; a zero span or empty version still
+// means unknown.
+//
+//nolint:govet // fieldalignment: the wire order is the contract
 type Node struct {
-	ID   string   `json:"id"`
-	Kind NodeKind `json:"kind"`
-	Name string   `json:"name"`
+	ID            string                  `json:"id"`
+	Kind          NodeKind                `json:"kind"`
+	Name          string                  `json:"name"`
+	SchemaVersion contracts.SchemaVersion `json:"schema_version,omitzero"`
+	SourceSpan    contracts.SourceSpan    `json:"source_span,omitzero"`
+	ModuleVersion string                  `json:"module_version,omitzero"`
+	Revision      contracts.Revision      `json:"revision,omitzero"`
 }
 
 // Edge is one relationship, with the evidence that supports it.

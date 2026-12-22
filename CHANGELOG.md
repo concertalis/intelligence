@@ -18,6 +18,12 @@ to [Semantic Versioning](https://semver.org/).
   package: canonical node and edge ordering, metadata recording build tags,
   GOOS/GOARCH and optional workspace replacements and generated files, SHA-256
   hashing, and redaction of secret-like node and edge values and evidence.
+- Additive node metadata on `intelligence.Node` for extractors: schema
+  version, source span, module version and revision.
+- The `analyze` package: Go package extraction through `go/packages` and
+  `go/types`, emitting package, symbol and type nodes with source spans,
+  `declares` and `imports` edges, and explicit partial-analysis errors for
+  missing packages.
 
 ### Changed
 

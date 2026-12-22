@@ -1,6 +1,10 @@
 package intelligence
 
-import "regexp"
+import (
+	"regexp"
+
+	"github.com/concertalis/contracts"
+)
 
 // RedactionMarker replaces a value removed from a snapshot.
 const RedactionMarker = "[REDACTED]"
@@ -34,10 +38,16 @@ func redactString(s string) string {
 func redactGraph(g Graph) Graph {
 	nodes := make([]Node, 0, len(g.Nodes))
 	for _, node := range g.Nodes {
+		span := node.SourceSpan
+		span.File = redactString(span.File)
 		nodes = append(nodes, Node{
-			ID:   redactString(node.ID),
-			Kind: node.Kind,
-			Name: redactString(node.Name),
+			ID:            redactString(node.ID),
+			Kind:          node.Kind,
+			Name:          redactString(node.Name),
+			SchemaVersion: node.SchemaVersion,
+			SourceSpan:    span,
+			ModuleVersion: redactString(node.ModuleVersion),
+			Revision:      contracts.Revision(redactString(string(node.Revision))),
 		})
 	}
 	edges := make([]Edge, 0, len(g.Edges))
