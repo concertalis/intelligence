@@ -149,6 +149,11 @@ func mergeNodeFields(id string, kind intelligence.NodeKind, nodes []intelligence
 	}
 
 	nameValues := sortedUnique(names)
+	if len(nameValues) > 1 && kind == intelligence.NodeSymbol {
+		if reduced, ok := mergeSymbolNames(id, nameValues); ok {
+			nameValues = reduced
+		}
+	}
 	if len(nameValues) > 0 {
 		merged.Name = nameValues[0]
 	}
@@ -211,6 +216,29 @@ func mergeNodeFields(id string, kind intelligence.NodeKind, nodes []intelligence
 	}
 
 	return merged, errs
+}
+
+// mergeSymbolNames accepts the full import-path spelling and the analyzer's
+// shorter Func or Receiver.Method spelling for one symbol node. The shortest
+// spelling wins and no conflict is recorded. An unrelated name stays a
+// conflict.
+func mergeSymbolNames(id string, names []string) ([]string, bool) {
+	subject, ok := strings.CutPrefix(id, "symbol:")
+	if !ok {
+		return names, false
+	}
+	for _, name := range names {
+		if name != subject && !strings.HasSuffix(subject, "."+name) {
+			return names, false
+		}
+	}
+	slices.SortFunc(names, func(left, right string) int {
+		if len(left) != len(right) {
+			return len(left) - len(right)
+		}
+		return strings.Compare(left, right)
+	})
+	return names[:1], true
 }
 
 func sortedUnique(values []string) []string {

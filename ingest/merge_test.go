@@ -295,6 +295,76 @@ func TestMergeLinksConstructorToSymbol(t *testing.T) {
 	}
 }
 
+func TestMergeSymbolAcceptsFullAndShortNames(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		id    string
+		short string
+		long  string
+	}{
+		{
+			name:  "function",
+			id:    "symbol:example.com/app/users.Publish",
+			short: "Publish",
+			long:  "example.com/app/users.Publish",
+		},
+		{
+			name:  "method with dotted import path",
+			id:    "symbol:example.com/app/yaml.v3.Controller.Get",
+			short: "Controller.Get",
+			long:  "example.com/app/yaml.v3.Controller.Get",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			shortGraph := intelligence.Graph{Nodes: []intelligence.Node{{
+				ID:            tc.id,
+				Kind:          intelligence.NodeSymbol,
+				Name:          tc.short,
+				SchemaVersion: version(1, 0, 0),
+				SourceSpan:    spanAt("internal/users/bus.go", 12),
+			}}}
+			longGraph := intelligence.Graph{Nodes: []intelligence.Node{{
+				ID:            tc.id,
+				Kind:          intelligence.NodeSymbol,
+				Name:          tc.long,
+				SchemaVersion: version(1, 0, 0),
+			}}}
+			for _, inputs := range [][]intelligence.Graph{{shortGraph, longGraph}, {longGraph, shortGraph}} {
+				result := mergeValid(t, inputs...)
+				if len(result.Errors) != 0 {
+					t.Fatalf("Merge errors = %v, want none", result.Errors)
+				}
+				if len(result.Graph.Nodes) != 1 || result.Graph.Nodes[0].Name != tc.short {
+					t.Fatalf("merged nodes = %+v, want one named %q", result.Graph.Nodes, tc.short)
+				}
+			}
+		})
+	}
+}
+
+func TestMergeSymbolUnrelatedNamesConflict(t *testing.T) {
+	t.Parallel()
+
+	graphA := intelligence.Graph{Nodes: []intelligence.Node{{
+		ID:   "symbol:example.com/app.Publish",
+		Kind: intelligence.NodeSymbol,
+		Name: "Publish",
+	}}}
+	graphB := intelligence.Graph{Nodes: []intelligence.Node{{
+		ID:   "symbol:example.com/app.Publish",
+		Kind: intelligence.NodeSymbol,
+		Name: "SomethingElse",
+	}}}
+	result := mergeValid(t, graphA, graphB)
+	if len(result.Errors) != 1 || !strings.Contains(result.Errors[0].Error(), "conflicting name") {
+		t.Fatalf("Merge errors = %v, want one conflicting name", result.Errors)
+	}
+}
+
 func TestMergePackageDeclaresUniqueDirectory(t *testing.T) {
 	graph := intelligence.Graph{Nodes: []intelligence.Node{
 		{

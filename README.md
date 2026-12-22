@@ -131,6 +131,23 @@ architecture:
       reason: "public health check"
 ```
 
+## Unhandled events
+
+`message-handler` treats an event with no subscriber as a violation, just like
+a declared message with no handler. When an event is intentionally left for
+another service, record it with a suppression and a reason so the finding stays
+in the report without failing the check:
+
+```yaml
+architecture:
+  rules:
+    require_handler_for_messages: true
+  suppressions:
+    - rule: message-handler
+      package: "event:users.expired"
+      reason: "published for another service"
+```
+
 ## What it does not do
 
 There is no command line tool, stored index, server or incremental analysis.

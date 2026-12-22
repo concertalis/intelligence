@@ -462,6 +462,13 @@ component. It is proposed until reviewed.
   `handler:anonymous/<message>/<number>` node; shared types, handlers and
   publishers are one node each and repeated edges collapse to one. No
   `consumes` edges are exported yet.
+- **Symbol spellings merge.** A `symbol:` node from the `staffetta` export
+  carries the full `import/path.Func` spelling while the analyzer writes the
+  short `Func` or `Receiver.Method` name for the same ID. `Merge` treats the
+  full subject and a dot-separated suffix of it as the same symbol, keeps the
+  shortest spelling and records no conflict; an unrelated name is still a
+  conflict. Without this, merging a staffetta publisher with analyzed code
+  would report a name conflict for one node.
 - **No query or rule change.** `Merge` already adds a declared `references`
   edge from a `handler:` node to the matching `symbol:` node, so an analyzed
   handler reaches its message and that message's publishers through `Impact`.
