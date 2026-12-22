@@ -6,7 +6,7 @@ One entity in the graph, carrying a stable qualified ID, a kind and a name.
 
 ## Qualified ID
 
-The stable string that names a node across analyses, such as `svc:app.UserService`.
+The stable string that names a node across analyses, such as `service:app.UserService`.
 
 ## Node kind
 

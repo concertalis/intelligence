@@ -34,10 +34,19 @@ A node kind and an edge kind are typed strings with a constant per name from
 §12.1, not free-form text:
 
 ```go
-Node{ID: "svc:app.UserService", Kind: NodeService, Name: "UserService"}
-Edge{From: "route:GET /users", Kind: EdgeHandles, To: "svc:app.UserService",
+Node{ID: "service:app.UserService", Kind: NodeService, Name: "UserService"}
+Edge{From: "route:GET /users", Kind: EdgeHandles, To: "service:app.UserService",
 	Confidence: VerifiedStatic, Evidence: "internal/user/routes.go:12"}
 ```
+
+An ID is `<kind-prefix>:<subject>`. The prefix is the node kind literal lowercased
+with spaces replaced by `-`, so `NodeService` is `service:`, `NodeDTO` is `dto:`
+and `NodeConfigKey` is `config-key:`. The subject belongs to the producer and is
+used verbatim: `route:GET /users` keeps its space and `service:app.UserService`
+keeps its capital `U`. Container ADR 0003 §4 fixes the grammar in full, including
+why the subject cannot be a `contracts.QualifiedID`; the four packages that emit
+descriptors today follow it. v0.1.0 records the rule and validates uniqueness, and
+the extractor enforces it when it starts minting IDs.
 
 A kind outside the list is rejected by `ParseNodeKind` and `ParseEdgeKind`, so a
 producer cannot invent a relationship name and quietly widen the contract.

@@ -6,6 +6,13 @@ to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The node ID grammar is recorded in [ADR 0001](docs/adr/0001-public-contract.md):
+  `<kind-prefix>:<subject>`, with the prefix derived from the kind literal. The
+  illustration and the probe fixtures no longer spell `svc:` or `pkg:`, which the
+  derivation does not produce.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added

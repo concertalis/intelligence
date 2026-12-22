@@ -74,13 +74,13 @@ func TestParseConfidence(t *testing.T) {
 func validGraph() Graph {
 	return Graph{
 		Nodes: []Node{
-			{ID: "pkg:app", Kind: NodePackage, Name: "app"},
-			{ID: "svc:app.UserService", Kind: NodeService, Name: "UserService"},
+			{ID: "package:app", Kind: NodePackage, Name: "app"},
+			{ID: "service:app.UserService", Kind: NodeService, Name: "UserService"},
 			{ID: "route:GET /users", Kind: NodeRoute, Name: "GET /users"},
 		},
 		Edges: []Edge{
-			{From: "route:GET /users", Kind: EdgeHandles, To: "svc:app.UserService", Confidence: VerifiedStatic, Evidence: "internal/user/routes.go:12"},
-			{From: "svc:app.UserService", Kind: EdgeImports, To: "pkg:app", Confidence: Declared, Evidence: "go list -deps"},
+			{From: "route:GET /users", Kind: EdgeHandles, To: "service:app.UserService", Confidence: VerifiedStatic, Evidence: "internal/user/routes.go:12"},
+			{From: "service:app.UserService", Kind: EdgeImports, To: "package:app", Confidence: Declared, Evidence: "go list -deps"},
 		},
 	}
 }
