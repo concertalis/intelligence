@@ -7,8 +7,8 @@ validates a graph before a consumer sees it.
 
 > **Status: v0.2.0.** The library implements the vocabulary, validation,
 > redacted content-addressed snapshots, a Go package analyzer, checked examples
-> and a conformance package for extractors. Descriptor ingestion and bounded
-> queries are added for the next release.
+> and a conformance package for extractors. Descriptor ingestion, bounded
+> queries and architecture rules are added for the next release.
 
 ## What it does
 
@@ -37,6 +37,7 @@ validates a graph before a consumer sees it.
   and links constructors to symbols and packages to declared files only where
   the evidence is unambiguous.
 - **Bounded queries (unreleased).** `query.New` indexes a validated snapshot with its coverage. `Overview`, `Dependencies`, `RouteTrace`, `MessageTopology`, `Impact` and `AffectedTests` return items ordered by distance and node ID with the edge that discovered each item. Results repeat the coverage, report depth and size truncation, and page with checksummed cursors bound to the snapshot, coverage, query and options. Defaults are depth 3 and page size 100, with maximums of 32 and 1000 and a visit cap of 10000. Limits: no CLI; staffetta exports no messages yet so message topology is empty; route traces are thin because http descriptors export no handler or security edges; affected tests are candidates unless coverage is complete and every test in the graph is selected.
+- **Architecture rules (unreleased).** `rules.Parse` and `rules.LoadFile` load a YAML architecture document of at most 1 MiB with strict fields, validated layers, rules, exemptions and suppressions, required reasons and static overlap detection for layer patterns. `rules.Check` reports pass, violation or unknown per enabled rule: `layer-dependency` cites import `file:line` evidence, `circular-dependency` follows `injects`, `binds` and bundle `references` edges, `message-handler` finds messages without a connected handler, and `global-service`, `constructor-injection` and `route-security` stay unknown because the graph cannot prove them. Suppressed findings stay in the report, unmatched suppressions become warnings, incomplete coverage never passes and `Report.ShouldFail` fails only for an unsuppressed violation.
 
 The graph is not an LLM, an embedding index or a runtime dependency. It is Go AST
 and type information plus explicit annotations. Snapshot redaction recognizes
@@ -45,7 +46,7 @@ sharing it.
 
 ## What it does not do
 
-Architecture rules are not implemented yet, and there is no CLI. No message descriptors are ingested yet, route traces are thin because http descriptors export no handler or security edges, and affected tests are candidates unless the selection is exhaustive.
+There is no CLI and no stored index. No message descriptors are ingested yet, so `message-handler` is unknown and message topology is empty; route traces are thin and `route-security` is unknown because http descriptors export no handler or security edges; `global-service` and `constructor-injection` are always unknown; and affected tests are candidates unless the selection is exhaustive.
 
 ## Usage
 
@@ -93,8 +94,9 @@ flowchart LR
 github.com/concertalis/intelligence
 ```
 
-The module requires Go 1.27, `github.com/concertalis/contracts` v0.1.0 and
-`golang.org/x/tools` for `go/packages` in the `analyze` package, with
+The module requires Go 1.27, `github.com/concertalis/contracts` v0.1.0,
+`golang.org/x/tools` for `go/packages` in the `analyze` package and
+`go.yaml.in/yaml/v3` for architecture documents in the `rules` package, with
 `golang.org/x/mod` and `golang.org/x/sync` indirect. It uses no `replace`
 directives and does not depend on the framework distribution.
 
