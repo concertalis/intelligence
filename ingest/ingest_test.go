@@ -94,6 +94,7 @@ func TestGoldenFixturesMatchSiblingRepos(t *testing.T) {
 		{name: "config", local: "config-keys.golden.json", sibling: "config/descriptor/testdata/config-keys.golden.json"},
 		{name: "kernel", local: "bundles.golden.json", sibling: "kernel/descriptor/testdata/bundles.golden.json"},
 		{name: "http", local: "routes.json", sibling: "http/descriptor/testdata/routes.json"},
+		{name: "http graph", local: "http-graph.golden.json", sibling: "http/descriptor/testdata/graph.json"},
 		{name: "openapi", local: "descriptors.golden.json", sibling: "openapi/descriptor/testdata/descriptors.golden.json"},
 		{name: "validator", local: "create-user.golden", sibling: "validator/descriptor/testdata/create-user.golden"},
 		{name: "libretto", local: "document.json", sibling: "libretto/descriptor/testdata/document.json"},
@@ -630,4 +631,172 @@ func TestLibrettoRejectsSharedIDAcrossKinds(t *testing.T) {
 		{"schema_version":"1.0.0","id":"libretto/card","kind":"component","name":"Card","span":{"file":"card.lbt","start_line":1,"start_column":1,"end_line":1,"end_column":2}},
 		{"schema_version":"1.0.0","id":"libretto/card","kind":"template","name":"Card","span":{"file":"card.lbt","start_line":1,"start_column":1,"end_line":1,"end_column":2}}
 	],"edges":[]}`))
+}
+
+// TestHTTPV020ArrayStillLoads keeps the old array of nodes working after the
+// object graph format arrived.
+func TestHTTPV020ArrayStillLoads(t *testing.T) {
+	t.Parallel()
+
+	result := loadValid(t, ingest.Source{
+		Component: ingest.ComponentHTTP,
+		Name:      "routes.json",
+		Data:      fixture(t, "routes.json"),
+	})
+	if len(result.Graph.Nodes) != 5 || len(result.Graph.Edges) != 0 {
+		t.Fatalf("got %d nodes and %d edges, want 5 and 0", len(result.Graph.Nodes), len(result.Graph.Edges))
+	}
+	route := nodeByID(t, result.Graph, "route:users.create")
+	if route.Kind != intelligence.NodeRoute || route.SourceSpan.File != "internal/users/routes.go" {
+		t.Errorf("route = %+v, want route with its source", route)
+	}
+}
+
+// TestHTTPGraphDocumentLoads reads the object graph http v0.3.0 produces, with
+// its handler and permission nodes and its declared edges.
+func TestHTTPGraphDocumentLoads(t *testing.T) {
+	t.Parallel()
+
+	result := loadValid(t, ingest.Source{
+		Component: ingest.ComponentHTTP,
+		Name:      "http-graph.golden.json",
+		Data:      fixture(t, "http-graph.golden.json"),
+	})
+	if len(result.Graph.Nodes) != 8 || len(result.Graph.Edges) != 6 {
+		t.Fatalf("got %d nodes and %d edges, want 8 and 6", len(result.Graph.Nodes), len(result.Graph.Edges))
+	}
+	route := nodeByID(t, result.Graph, "route:users.create")
+	if route.Kind != intelligence.NodeRoute || route.SourceSpan.File != "internal/users/routes.go" || route.SourceSpan.StartLine != 12 {
+		t.Errorf("route = %+v, want users.create with its source span", route)
+	}
+	handler := nodeByID(t, result.Graph, "handler:controller.Create")
+	if handler.Kind != intelligence.NodeHandler || !handler.SourceSpan.IsZero() {
+		t.Errorf("handler = %+v, want handler with an empty source", handler)
+	}
+	permission := nodeByID(t, result.Graph, "permission:users.write")
+	if permission.Kind != intelligence.NodePermission || !permission.SourceSpan.IsZero() {
+		t.Errorf("permission = %+v, want permission with an empty source", permission)
+	}
+	dto := nodeByID(t, result.Graph, "dto:descriptor_test.userResponse")
+	if dto.Kind != intelligence.NodeDTO || !dto.SourceSpan.IsZero() {
+		t.Errorf("DTO = %+v, want DTO with an empty source", dto)
+	}
+	wantEdges := []struct {
+		from string
+		kind intelligence.EdgeKind
+		to   string
+	}{
+		{from: "route:users.create", kind: intelligence.EdgeHandles, to: "handler:controller.Create"},
+		{from: "route:users.create", kind: intelligence.EdgeAccepts, to: "dto:descriptor_test.createUserRequest"},
+		{from: "route:users.create", kind: intelligence.EdgeReturns, to: "dto:descriptor_test.userResponse"},
+		{from: "route:users.create", kind: intelligence.EdgeAuthorizes, to: "permission:users.write"},
+		{from: "route:health.get", kind: intelligence.EdgeHandles, to: "handler:controller.Health"},
+		{from: "route:health.get", kind: intelligence.EdgeReturns, to: "dto:descriptor_test.healthResponse"},
+	}
+	for _, want := range wantEdges {
+		found := false
+		for _, edge := range result.Graph.Edges {
+			if edge.From == want.from && edge.Kind == want.kind && edge.To == want.to {
+				found = true
+				if edge.Confidence != intelligence.Declared {
+					t.Errorf("edge %+v confidence = %s, want declared", want, edge.Confidence)
+				}
+				if edge.Evidence == "" {
+					t.Errorf("edge %+v has empty evidence", want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("missing edge %s -%s-> %s", want.from, want.kind, want.to)
+		}
+	}
+}
+
+func TestHTTPGraphRefusesBadDocuments(t *testing.T) {
+	t.Parallel()
+
+	validRouteNode := `{"schema_version":1,"id":"route:r","kind":"route","name":"r","source":{"file":"users/routes.go","start_line":1,"start_column":1,"end_line":1,"end_column":2}}`
+	cases := []struct {
+		name     string
+		data     string
+		contains []string
+	}{
+		{
+			name:     "missing document schema version",
+			data:     `{"nodes":[],"edges":[]}`,
+			contains: []string{"schema version"},
+		},
+		{
+			name:     "unknown document schema version",
+			data:     `{"schema_version":2,"nodes":[],"edges":[]}`,
+			contains: []string{"schema version"},
+		},
+		{
+			name:     "unknown node schema version",
+			data:     `{"schema_version":1,"nodes":[{"schema_version":2,"id":"route:r","kind":"route","name":"r"}],"edges":[]}`,
+			contains: []string{"schema version"},
+		},
+		{
+			name:     "unknown kind",
+			data:     `{"schema_version":1,"nodes":[{"schema_version":1,"id":"mystery:x","kind":"mystery","name":"x"}],"edges":[]}`,
+			contains: []string{"kind"},
+		},
+		{
+			name:     "wrong ID prefix",
+			data:     `{"schema_version":1,"nodes":[{"schema_version":1,"id":"handler:h","kind":"route","name":"h"}],"edges":[]}`,
+			contains: []string{"prefix"},
+		},
+		{
+			name:     "malformed span",
+			data:     `{"schema_version":1,"nodes":[{"schema_version":1,"id":"route:r","kind":"route","name":"r","source":{"file":"users/routes.go","start_line":0}}],"edges":[]}`,
+			contains: []string{"span"},
+		},
+		{
+			name:     "duplicate node",
+			data:     `{"schema_version":1,"nodes":[` + validRouteNode + `,` + validRouteNode + `],"edges":[]}`,
+			contains: []string{"duplicate"},
+		},
+		{
+			name:     "missing edge endpoint",
+			data:     `{"schema_version":1,"nodes":[` + validRouteNode + `],"edges":[{"from":"route:r","kind":"handles","to":"handler:missing","confidence":"declared","evidence":"users/routes.go:1 registers r"}]}`,
+			contains: []string{"handler:missing"},
+		},
+		{
+			name:     "null",
+			data:     " null\n",
+			contains: []string{"null"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			message := assertLoadError(t, ingest.ComponentHTTP, "bad-http.json", []byte(tc.data))
+			for _, want := range tc.contains {
+				if !strings.Contains(message, want) {
+					t.Errorf("error %q does not contain %q", message, want)
+				}
+			}
+		})
+	}
+}
+
+func TestHTTPGraphRefusesTrailingData(t *testing.T) {
+	t.Parallel()
+
+	data := append(bytes.Clone(fixture(t, "http-graph.golden.json")), []byte("\n{}")...)
+	message := assertLoadError(t, ingest.ComponentHTTP, "http-trailing.json", data)
+	if !strings.Contains(message, "trailing") {
+		t.Fatalf("error %q does not mention trailing data", message)
+	}
+}
+
+func TestHTTPGraphRefusesOversizedSource(t *testing.T) {
+	t.Parallel()
+
+	const maxSourceSize = 64 << 20
+	data := make([]byte, maxSourceSize+1)
+	message := assertLoadError(t, ingest.ComponentHTTP, "http-huge.json", data)
+	if !strings.Contains(message, "size") && !strings.Contains(message, "large") && !strings.Contains(message, "maximum") {
+		t.Fatalf("error %q does not explain the size limit", message)
+	}
 }

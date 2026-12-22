@@ -75,6 +75,13 @@ type httpNode struct {
 }
 
 //nolint:govet // fieldalignment: wire order mirrors the descriptor JSON
+type httpGraphDocument struct {
+	SchemaVersion contracts.SchemaVersion `json:"schema_version"`
+	Nodes         []httpNode              `json:"nodes"`
+	Edges         []graphEdge             `json:"edges"`
+}
+
+//nolint:govet // fieldalignment: wire order mirrors the descriptor JSON
 type openAPINode struct {
 	SchemaVersion contracts.SchemaVersion `json:"schema_version"`
 	ID            string                  `json:"id"`
@@ -317,6 +324,13 @@ func loadKernel(data []byte) (intelligence.Graph, error) {
 }
 
 func loadHTTP(data []byte) (intelligence.Graph, error) {
+	if len(data) > maxSourceBytes {
+		return intelligence.Graph{}, fmt.Errorf("source is %d bytes; maximum is %d bytes", len(data), maxSourceBytes)
+	}
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		return loadHTTPGraph(data)
+	}
 	var entries []httpNode
 	if err := decodeJSON(data, &entries); err != nil {
 		return intelligence.Graph{}, err
@@ -330,6 +344,33 @@ func loadHTTP(data []byte) (intelligence.Graph, error) {
 		nodes = append(nodes, node)
 	}
 	return validateGraph(nodes, nil)
+}
+
+func loadHTTPGraph(data []byte) (intelligence.Graph, error) {
+	var document httpGraphDocument
+	if err := decodeJSON(data, &document); err != nil {
+		return intelligence.Graph{}, err
+	}
+	if err := acceptVersion(document.SchemaVersion, "document"); err != nil {
+		return intelligence.Graph{}, err
+	}
+	nodes := make([]intelligence.Node, 0, len(document.Nodes))
+	for _, raw := range document.Nodes {
+		node, err := makeNode(raw.ID, raw.Kind, raw.Name, raw.SchemaVersion, raw.Source, raw.ModuleVersion, raw.Revision, nodeOptions{})
+		if err != nil {
+			return intelligence.Graph{}, err
+		}
+		nodes = append(nodes, node)
+	}
+	edges := make([]intelligence.Edge, 0, len(document.Edges))
+	for _, raw := range document.Edges {
+		edge, err := makeEdge(raw.From, raw.Kind, raw.To, raw.Confidence, raw.Evidence)
+		if err != nil {
+			return intelligence.Graph{}, err
+		}
+		edges = append(edges, edge)
+	}
+	return validateGraph(nodes, edges)
 }
 
 func loadOpenAPI(data []byte) (intelligence.Graph, error) {
