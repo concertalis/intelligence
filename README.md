@@ -19,7 +19,11 @@ next release:
   SHA-256 content hash. The input graph is not modified.
 - **Go package analysis.** `analyze.Analyze` extracts package, symbol and type
   nodes with source spans and `declares` and `imports` edges, and reports
-  missing packages as explicit partial-analysis errors.
+  missing packages as explicit partial-analysis errors. Setting `Tests` on the
+  request also emits a `test` node for each Test, Benchmark, Fuzz and Example
+  function in `_test.go` files, declared by the package under test and linked
+  to the packages its test files import, without adding test symbols or
+  imports to the production graph.
 - **Descriptor ingestion (unreleased).** `ingest.Load` reads the descriptors of
   config, console, container, http, kernel, libretto, openapi and validator
   into one graph, keeping producer confidence and reporting a bad source

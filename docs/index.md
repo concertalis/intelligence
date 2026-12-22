@@ -25,7 +25,11 @@ validates a graph before a consumer sees it.
   content hash.
 - **Go package analysis.** `analyze.Analyze` extracts package, symbol and type
   nodes with source spans and `declares` and `imports` edges, reporting
-  missing packages as explicit partial-analysis errors.
+  missing packages as explicit partial-analysis errors. With `Tests` enabled it
+  also emits `test` nodes for Test, Benchmark, Fuzz and Example functions,
+  declared by the package under test and linked to packages imported by the
+  test files, while keeping test symbols and imports out of the production
+  graph.
 - **Descriptor ingestion (unreleased).** `ingest.Load` reads config, console,
   container, http, kernel, libretto, openapi and validator descriptors into one
   graph, keeping producer confidence and reporting a bad source without

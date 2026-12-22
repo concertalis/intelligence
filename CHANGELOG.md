@@ -17,6 +17,12 @@ to [Semantic Versioning](https://semver.org/).
   empty-field fills, conflict errors and fixed edge winners. Merge adds
   declared constructor-to-symbol references and inferred package `declares`
   edges only where the directory match is unique and paths use the same form.
+- The `analyze` package gains `Request.Tests`. When it is true, the analyzer
+  loads test packages and emits a `test` node for each Test, Benchmark, Fuzz
+  and Example function in `_test.go` files, declared by the package under test
+  and linked by `references` edges to every package imported by the test
+  package's `_test.go` files. Test files add no production `imports` edges or
+  symbol and type nodes; with `Tests` false the output is unchanged.
 
 ## [0.2.0] - 2026-12-22
 

@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/tools/go/packages"
 
@@ -33,6 +35,8 @@ type Request struct {
 	Patterns []string
 	// BuildTags are the build tags of the analysis target.
 	BuildTags []string
+	// Tests loads test packages and emits test nodes and references.
+	Tests bool
 }
 
 // PackageError is one explicit partial-analysis error.
@@ -95,12 +99,17 @@ func Analyze(req Request) (Result, error) {
 	tags = slices.Compact(tags)
 
 	fset := token.NewFileSet()
+	mode := packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
+		packages.NeedImports | packages.NeedTypes | packages.NeedTypesInfo |
+		packages.NeedSyntax | packages.NeedModule
+	if req.Tests {
+		mode |= packages.NeedForTest
+	}
 	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
-			packages.NeedImports | packages.NeedTypes | packages.NeedTypesInfo |
-			packages.NeedSyntax | packages.NeedModule,
-		Dir:  absDir,
-		Fset: fset,
+		Mode:  mode,
+		Dir:   absDir,
+		Fset:  fset,
+		Tests: req.Tests,
 	}
 	if len(tags) > 0 {
 		cfg.BuildFlags = []string{"-tags=" + strings.Join(tags, ",")}
@@ -109,22 +118,24 @@ func Analyze(req Request) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("analyze: load packages: %w", err)
 	}
-	return build(absDir, fset, pkgs)
+	return build(absDir, fset, pkgs, req.Tests)
 }
 
 //nolint:govet // fieldalignment: builder is a short-lived per-run value
 type builder struct {
 	dir    string
 	fset   *token.FileSet
+	tests  bool
 	nodes  map[string]intelligence.Node
 	edges  map[string]intelligence.Edge
 	errors map[string]*PackageError
 }
 
-func build(dir string, fset *token.FileSet, pkgs []*packages.Package) (Result, error) {
+func build(dir string, fset *token.FileSet, pkgs []*packages.Package, tests bool) (Result, error) {
 	b := &builder{
 		dir:    dir,
 		fset:   fset,
+		tests:  tests,
 		nodes:  make(map[string]intelligence.Node),
 		edges:  make(map[string]intelligence.Edge),
 		errors: make(map[string]*PackageError),
@@ -132,16 +143,46 @@ func build(dir string, fset *token.FileSet, pkgs []*packages.Package) (Result, e
 
 	visited := make(map[string]struct{})
 	loaded := make(map[string]*packages.Package)
-	for _, pkg := range pkgs {
-		if pkg == nil {
-			continue
+	var testPkgs []*packages.Package
+	if tests {
+		testMainPaths := make(map[string]struct{})
+		for _, pkg := range pkgs {
+			if pkg != nil && pkg.ForTest != "" {
+				testMainPaths[pkg.ForTest+".test"] = struct{}{}
+			}
 		}
-		b.collectErrors(pkg, visited)
-		if pkg.PkgPath == "" {
-			continue
-		}
-		if len(pkg.Syntax) > 0 || len(pkg.GoFiles) > 0 || len(pkg.CompiledGoFiles) > 0 {
+		for _, pkg := range pkgs {
+			if pkg == nil {
+				continue
+			}
+			b.collectErrors(pkg, visited)
+			if pkg.PkgPath == "" {
+				continue
+			}
+			if len(pkg.Syntax) == 0 && len(pkg.GoFiles) == 0 && len(pkg.CompiledGoFiles) == 0 {
+				continue
+			}
+			if pkg.ForTest != "" {
+				testPkgs = append(testPkgs, pkg)
+				continue
+			}
+			if _, isTestMain := testMainPaths[pkg.PkgPath]; isTestMain && pkg.Name == "main" {
+				continue
+			}
 			loaded[pkg.PkgPath] = pkg
+		}
+	} else {
+		for _, pkg := range pkgs {
+			if pkg == nil {
+				continue
+			}
+			b.collectErrors(pkg, visited)
+			if pkg.PkgPath == "" {
+				continue
+			}
+			if len(pkg.Syntax) > 0 || len(pkg.GoFiles) > 0 || len(pkg.CompiledGoFiles) > 0 {
+				loaded[pkg.PkgPath] = pkg
+			}
 		}
 	}
 
@@ -171,6 +212,17 @@ func build(dir string, fset *token.FileSet, pkgs []*packages.Package) (Result, e
 
 	for _, pkgPath := range paths {
 		b.analyzePackage(loaded[pkgPath])
+	}
+	if tests {
+		slices.SortFunc(testPkgs, func(left, right *packages.Package) int {
+			if c := strings.Compare(left.PkgPath, right.PkgPath); c != 0 {
+				return c
+			}
+			return strings.Compare(left.ID, right.ID)
+		})
+		for _, pkg := range testPkgs {
+			b.analyzeTestPackage(pkg)
+		}
 	}
 
 	nodes := make([]intelligence.Node, 0, len(b.nodes))
@@ -225,6 +277,9 @@ func build(dir string, fset *token.FileSet, pkgs []*packages.Package) (Result, e
 
 func (b *builder) collectErrors(pkg *packages.Package, visited map[string]struct{}) {
 	key := pkg.PkgPath
+	if b.tests && pkg.ID != "" {
+		key = pkg.ID
+	}
 	if key == "" {
 		key = pkg.ID
 	}
@@ -260,7 +315,153 @@ func (b *builder) analyzePackage(pkg *packages.Package) {
 	if pkgPath == "" {
 		return
 	}
-	files := slices.Clone(pkg.Syntax)
+	files := make([]*ast.File, 0, len(pkg.Syntax))
+	for _, file := range pkg.Syntax {
+		if b.isTestFile(file) {
+			continue
+		}
+		files = append(files, file)
+	}
+	b.sortFiles(files)
+	for _, file := range files {
+		for _, imp := range file.Imports {
+			b.analyzeImport(pkg, imp)
+		}
+		for _, decl := range file.Decls {
+			switch d := decl.(type) {
+			case *ast.GenDecl:
+				b.analyzeGenDecl(pkg, d)
+			case *ast.FuncDecl:
+				b.analyzeFuncDecl(pkg, d)
+			}
+		}
+	}
+}
+
+type testImport struct {
+	targetID string
+	evidence string
+}
+
+func (b *builder) analyzeTestPackage(pkg *packages.Package) {
+	testPkgPath := pkg.PkgPath
+	if testPkgPath == "" || pkg.ForTest == "" {
+		return
+	}
+	declaringPkgPath := basePackagePath(pkg.ForTest)
+	if declaringPkgPath == "" {
+		return
+	}
+	if _, ok := b.nodes[packageID(declaringPkgPath)]; !ok {
+		b.addNode(intelligence.Node{
+			ID:            packageID(declaringPkgPath),
+			Kind:          intelligence.NodePackage,
+			Name:          path.Base(declaringPkgPath),
+			SchemaVersion: intelligence.SchemaVersion(),
+		})
+	}
+
+	var files []*ast.File
+	for _, file := range pkg.Syntax {
+		if b.isTestFile(file) {
+			files = append(files, file)
+		}
+	}
+	b.sortFiles(files)
+	imports := b.analyzeTestImports(pkg, files)
+
+	var testIDs []string
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv != nil || fn.Name == nil {
+				continue
+			}
+			name := fn.Name.Name
+			if !isTestFunction(name) {
+				continue
+			}
+			if pkg.TypesInfo != nil && pkg.TypesInfo.Defs[fn.Name] == nil {
+				continue
+			}
+			span := b.span(fn.Pos(), fn.End())
+			id := "test:" + testPkgPath + "." + name
+			b.addNode(intelligence.Node{
+				ID:            id,
+				Kind:          intelligence.NodeTest,
+				Name:          name,
+				SchemaVersion: intelligence.SchemaVersion(),
+				SourceSpan:    span,
+				ModuleVersion: moduleVersion(pkg),
+			})
+			b.addDeclaresEdge(declaringPkgPath, id, "test", name, span)
+			testIDs = append(testIDs, id)
+		}
+	}
+	for _, testID := range testIDs {
+		for _, imp := range imports {
+			b.addEdge(intelligence.Edge{
+				From:       testID,
+				Kind:       intelligence.EdgeReferences,
+				To:         imp.targetID,
+				Confidence: intelligence.VerifiedStatic,
+				Evidence:   imp.evidence,
+			})
+		}
+	}
+}
+
+func (b *builder) analyzeTestImports(pkg *packages.Package, files []*ast.File) []testImport {
+	imports := make([]testImport, 0)
+	seen := make(map[string]struct{})
+	for _, file := range files {
+		for _, imp := range file.Imports {
+			if imp.Path == nil {
+				continue
+			}
+			importPath, err := strconv.Unquote(imp.Path.Value)
+			if err != nil || importPath == "" {
+				continue
+			}
+			importPkg := pkg.Imports[importPath]
+			if importPkg == nil || len(importPkg.Errors) > 0 {
+				continue
+			}
+			targetID := packageID(importPath)
+			if _, ok := b.nodes[targetID]; !ok {
+				name := importPkg.Name
+				if name == "" {
+					name = path.Base(importPath)
+				}
+				b.addNode(intelligence.Node{
+					ID:            targetID,
+					Kind:          intelligence.NodePackage,
+					Name:          name,
+					SchemaVersion: intelligence.SchemaVersion(),
+					SourceSpan:    b.importPackageSpan(importPkg),
+				})
+			}
+			if _, ok := seen[targetID]; ok {
+				continue
+			}
+			pos := b.fset.PositionFor(imp.Path.Pos(), false)
+			evidence := fmt.Sprintf("%s:%d imports %q", b.displayFile(pos.Filename), pos.Line, importPath)
+			seen[targetID] = struct{}{}
+			imports = append(imports, testImport{targetID: targetID, evidence: evidence})
+		}
+	}
+	return imports
+}
+
+func (b *builder) isTestFile(file *ast.File) bool {
+	if file == nil {
+		return false
+	}
+	name := b.fset.PositionFor(file.FileStart, false).Filename
+	return strings.HasSuffix(name, "_test.go")
+}
+
+func (b *builder) sortFiles(files []*ast.File) {
 	slices.SortFunc(files, func(left, right *ast.File) int {
 		leftFile := b.fset.PositionFor(left.FileStart, false).Filename
 		rightFile := b.fset.PositionFor(right.FileStart, false).Filename
@@ -276,19 +477,36 @@ func (b *builder) analyzePackage(pkg *packages.Package) {
 			return 0
 		}
 	})
-	for _, file := range files {
-		for _, imp := range file.Imports {
-			b.analyzeImport(pkg, imp)
-		}
-		for _, decl := range file.Decls {
-			switch d := decl.(type) {
-			case *ast.GenDecl:
-				b.analyzeGenDecl(pkg, d)
-			case *ast.FuncDecl:
-				b.analyzeFuncDecl(pkg, d)
-			}
+}
+
+func isTestFunction(name string) bool {
+	if name == "" || name == "_" || name == "TestMain" {
+		return false
+	}
+	for _, prefix := range [...]string{"Test", "Benchmark", "Fuzz", "Example"} {
+		if isTestName(name, prefix) {
+			return true
 		}
 	}
+	return false
+}
+
+func isTestName(name, prefix string) bool {
+	if !strings.HasPrefix(name, prefix) {
+		return false
+	}
+	if len(name) == len(prefix) {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(name[len(prefix):])
+	return !unicode.IsLower(r)
+}
+
+func basePackagePath(pkgPath string) string {
+	if base, _, ok := strings.Cut(pkgPath, " ["); ok {
+		return base
+	}
+	return pkgPath
 }
 
 func (b *builder) analyzeImport(pkg *packages.Package, imp *ast.ImportSpec) {
