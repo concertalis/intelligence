@@ -187,6 +187,114 @@ func TestBuildSnapshotRejectsInvalidGraph(t *testing.T) {
 	}
 }
 
+func TestBuildSnapshotKeepsRouteIDsDistinct(t *testing.T) {
+	t.Parallel()
+
+	graph := intelligence.Graph{
+		Nodes: []intelligence.Node{
+			{ID: "route:/token:refresh", Kind: intelligence.NodeRoute, Name: "POST /token:refresh"},
+			{ID: "route:/token:revoke", Kind: intelligence.NodeRoute, Name: "POST /token:revoke"},
+			{ID: "service:app.TokenService", Kind: intelligence.NodeService, Name: "TokenService"},
+		},
+		Edges: []intelligence.Edge{
+			{
+				From: "route:/token:refresh", Kind: intelligence.EdgeHandles,
+				To: "service:app.TokenService", Confidence: intelligence.VerifiedStatic,
+				Evidence: "internal/token/routes.go:10",
+			},
+			{
+				From: "route:/token:revoke", Kind: intelligence.EdgeHandles,
+				To: "service:app.TokenService", Confidence: intelligence.VerifiedStatic,
+				Evidence: "internal/token/routes.go:20",
+			},
+		},
+	}
+	snapshot, err := intelligence.BuildSnapshot(graph, snapshotMetadata())
+	if err != nil {
+		t.Fatalf("BuildSnapshot: %v", err)
+	}
+	if problems := snapshot.Graph.Validate(); problems != nil {
+		t.Fatalf("snapshot graph does not validate: %v", problems)
+	}
+	seen := make(map[string]bool, len(snapshot.Graph.Nodes))
+	for _, node := range snapshot.Graph.Nodes {
+		seen[node.ID] = true
+	}
+	for _, want := range []string{"route:/token:refresh", "route:/token:revoke"} {
+		if !seen[want] {
+			t.Errorf("snapshot lost route ID %q; nodes = %+v", want, snapshot.Graph.Nodes)
+		}
+	}
+	if len(snapshot.Graph.Nodes) != 3 {
+		t.Errorf("snapshot node count = %d, want 3 distinct nodes", len(snapshot.Graph.Nodes))
+	}
+}
+
+func TestRedactionIdempotent(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"password=hunter2",
+		"token: abc123",
+		`"api_key": "super-api-key"`,
+		"Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.payload",
+		"postgres://user:secret-pass@db.internal:5432/app",
+		"-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----",
+		"AKIAIOSFODNN7EXAMPLE",
+		"route:/token:refresh",
+		"token: " + intelligence.RedactionMarker,
+		`password="` + intelligence.RedactionMarker + `"`,
+	}
+	for _, input := range cases {
+		t.Run(input, func(t *testing.T) {
+			t.Parallel()
+			first, err := intelligence.BuildSnapshot(evidenceGraph(input), snapshotMetadata())
+			if err != nil {
+				t.Fatalf("BuildSnapshot first: %v", err)
+			}
+			firstEvidence := first.Graph.Edges[0].Evidence
+			second, err := intelligence.BuildSnapshot(evidenceGraph(firstEvidence), snapshotMetadata())
+			if err != nil {
+				t.Fatalf("BuildSnapshot second: %v", err)
+			}
+			secondEvidence := second.Graph.Edges[0].Evidence
+			if secondEvidence != firstEvidence {
+				t.Errorf("redaction is not idempotent: first %q, second %q", firstEvidence, secondEvidence)
+			}
+			if second.Hash != first.Hash {
+				t.Errorf("redaction changed the hash on a second pass: %s != %s", first.Hash, second.Hash)
+			}
+		})
+	}
+}
+
+func TestBuildSnapshotIsIdempotent(t *testing.T) {
+	t.Parallel()
+
+	first, err := intelligence.BuildSnapshot(snapshotGraph(), snapshotMetadata())
+	if err != nil {
+		t.Fatalf("BuildSnapshot first: %v", err)
+	}
+	second, err := intelligence.BuildSnapshot(first.Graph, first.Metadata)
+	if err != nil {
+		t.Fatalf("BuildSnapshot second: %v", err)
+	}
+	if second.Hash != first.Hash {
+		t.Errorf("snapshot hash changed on re-redaction: %s != %s", second.Hash, first.Hash)
+	}
+	firstJSON, err := json.Marshal(first)
+	if err != nil {
+		t.Fatalf("marshal first: %v", err)
+	}
+	secondJSON, err := json.Marshal(second)
+	if err != nil {
+		t.Fatalf("marshal second: %v", err)
+	}
+	if !bytes.Equal(firstJSON, secondJSON) {
+		t.Errorf("snapshot changed on re-redaction:\n%s\n---\n%s", firstJSON, secondJSON)
+	}
+}
+
 func TestRedactSecrets(t *testing.T) {
 	t.Parallel()
 

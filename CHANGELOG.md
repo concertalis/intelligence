@@ -32,6 +32,13 @@ to [Semantic Versioning](https://semver.org/).
   illustration and the probe fixtures no longer spell `svc:` or `pkg:`, which the
   derivation does not produce.
 
+### Fixed
+
+- Snapshot redaction no longer treats path or route segments such as
+  `/token:refresh` as secret assignments, so distinct routes keep distinct node
+  IDs and `BuildSnapshot` validates. Redacting an already redacted value is a
+  no-op and does not grow or duplicate the redaction marker.
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
