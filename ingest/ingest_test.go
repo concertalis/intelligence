@@ -83,6 +83,24 @@ func assertLoadError(t *testing.T, component ingest.Component, name string, data
 	return message
 }
 
+func TestStaffettaV050DocumentWithoutConsumesStillLoads(t *testing.T) {
+	t.Parallel()
+
+	result := loadValid(t, ingest.Source{
+		Component: ingest.ComponentStaffetta,
+		Name:      "staffetta-v0.5.0-messages.json",
+		Data:      fixture(t, "staffetta-v0.5.0-messages.json"),
+	})
+	if len(result.Graph.Nodes) != 11 || len(result.Graph.Edges) != 12 {
+		t.Fatalf("got %d nodes and %d edges, want the v0.5.0 11 and 12", len(result.Graph.Nodes), len(result.Graph.Edges))
+	}
+	for _, edge := range result.Graph.Edges {
+		if edge.Kind == intelligence.EdgeConsumes {
+			t.Errorf("legacy fixture unexpectedly has a consumes edge: %+v", edge)
+		}
+	}
+}
+
 func TestGoldenFixturesMatchSiblingRepos(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -133,7 +151,7 @@ func TestLoadAllComponents(t *testing.T) {
 		{component: ingest.ComponentOpenAPI, fixture: "descriptors.golden.json", nodes: 4, edges: 0},
 		{component: ingest.ComponentValidator, fixture: "create-user.golden", nodes: 1, edges: 0},
 		{component: ingest.ComponentLibretto, fixture: "document.json", nodes: 3, edges: 1},
-		{component: ingest.ComponentStaffetta, fixture: "staffetta-messages.golden.json", nodes: 11, edges: 12},
+		{component: ingest.ComponentStaffetta, fixture: "staffetta-messages.golden.json", nodes: 11, edges: 15},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.component), func(t *testing.T) {

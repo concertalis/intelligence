@@ -79,7 +79,10 @@ const staffettaMessagesGraph = `{
     {"from": "event:users.changed", "kind": "handles", "to": "handler:example.com/shop/users.OnUserChanged", "confidence": "declared", "evidence": "users/bus.go:20 registers users.changed v1"},
     {"from": "event:users.changed", "kind": "handles", "to": "handler:example.com/shop/users.AuditUserChanged", "confidence": "declared", "evidence": "users/bus.go:24 registers users.changed v1"},
     {"from": "symbol:example.com/shop/users.PublishUserChanged", "kind": "publishes", "to": "event:users.changed", "confidence": "declared", "evidence": "users/bus.go:28 registers users.changed v1"},
-    {"from": "message:users.audit", "kind": "accepts", "to": "dto:users.CreateUser", "confidence": "declared", "evidence": "users/bus.go:40 registers users.audit v1"}
+    {"from": "message:users.audit", "kind": "accepts", "to": "dto:users.CreateUser", "confidence": "declared", "evidence": "users/bus.go:40 registers users.audit v1"},
+    {"from": "handler:example.com/shop/users.CreateUserHandler", "kind": "consumes", "to": "message:users.create", "confidence": "declared", "evidence": "worker mail reads queue commands for users.create v1"},
+    {"from": "handler:example.com/shop/users.OnUserChanged", "kind": "consumes", "to": "event:users.changed", "confidence": "declared", "evidence": "worker mail reads queue events for users.changed v1"},
+    {"from": "handler:example.com/shop/users.AuditUserChanged", "kind": "consumes", "to": "event:users.changed", "confidence": "declared", "evidence": "worker mail reads queue events for users.changed v1"}
   ]
 }`
 
@@ -216,7 +219,7 @@ func TestStaffettaMessageFlow(t *testing.T) {
 	snapshot := buildSnapshot(t, merged.Graph, intelligence.SnapshotMetadata{})
 	index := mustIndex(t, snapshot, query.Coverage{Complete: true})
 
-	t.Run("message topology lists publishers, handlers and no consumers yet", func(t *testing.T) {
+	t.Run("message topology lists publishers, handlers and consumers with evidence", func(t *testing.T) {
 		topology, topoErr := index.MessageTopology(query.Options{PageSize: 20})
 		if topoErr != nil {
 			t.Fatalf("MessageTopology: %v", topoErr)
@@ -240,20 +243,48 @@ func TestStaffettaMessageFlow(t *testing.T) {
 				}
 			}
 		}
+		checkConsumes := func(label string, items []query.Item, want map[string]string) {
+			t.Helper()
+			got := make(map[string]string, len(items))
+			for _, item := range items {
+				if item.Edge == nil || item.Edge.Kind != intelligence.EdgeConsumes {
+					t.Errorf("%s item %s has no consumes edge: %+v", label, item.Node.ID, item.Edge)
+					continue
+				}
+				got[item.Node.ID] = item.Edge.Evidence
+			}
+			if len(got) != len(want) {
+				t.Errorf("%s = %v, want %v", label, got, want)
+			}
+			for id, evidence := range want {
+				if got[id] != evidence {
+					t.Errorf("%s evidence for %s = %q, want %q", label, id, got[id], evidence)
+				}
+			}
+		}
 		createUser := byID["message:users.create"]
 		checkIDs("message:users.create publishers", createUser.Publishers, "symbol:example.com/shop/users.PublishUserCreated")
 		checkIDs("message:users.create handlers", createUser.Handlers, "handler:example.com/shop/users.CreateUserHandler")
-		checkIDs("message:users.create consumers", createUser.Consumers)
+		checkConsumes("message:users.create consumers", createUser.Consumers, map[string]string{
+			"handler:example.com/shop/users.CreateUserHandler": "worker mail reads queue commands for users.create v1",
+		})
 		changed := byID["event:users.changed"]
 		checkIDs("event:users.changed publishers", changed.Publishers, "symbol:example.com/shop/users.PublishUserChanged")
 		checkIDs("event:users.changed handlers", changed.Handlers,
 			"handler:example.com/shop/users.OnUserChanged",
 			"handler:example.com/shop/users.AuditUserChanged",
 		)
-		checkIDs("event:users.changed consumers", changed.Consumers)
+		checkConsumes("event:users.changed consumers", changed.Consumers, map[string]string{
+			"handler:example.com/shop/users.OnUserChanged":    "worker mail reads queue events for users.changed v1",
+			"handler:example.com/shop/users.AuditUserChanged": "worker mail reads queue events for users.changed v1",
+		})
 		audit := byID["message:users.audit"]
 		checkIDs("message:users.audit handlers", audit.Handlers)
 		checkIDs("message:users.audit publishers", audit.Publishers)
+		checkIDs("message:users.audit consumers", audit.Consumers)
+		expired := byID["event:users.expired"]
+		checkIDs("event:users.expired handlers", expired.Handlers)
+		checkIDs("event:users.expired consumers", expired.Consumers)
 	})
 
 	t.Run("impact from handler symbol reaches message then publisher", func(t *testing.T) {
@@ -272,6 +303,43 @@ func TestStaffettaMessageFlow(t *testing.T) {
 		}
 		if _, ok := got["message:users.audit"]; ok {
 			t.Errorf("Impact from %s reached unrelated message:users.audit; items = %v", symbolID, itemIDs(impact.Items))
+		}
+	})
+
+	t.Run("impact of a message reaches its consuming handler", func(t *testing.T) {
+		impact, impactErr := index.Impact("message:users.create", query.Options{Depth: 1})
+		if impactErr != nil {
+			t.Fatalf("Impact: %v", impactErr)
+		}
+		handlerReached := false
+		for _, item := range impact.Items {
+			if item.Node.ID != "handler:example.com/shop/users.CreateUserHandler" {
+				continue
+			}
+			handlerReached = true
+			if item.Edge == nil || item.Edge.Kind != intelligence.EdgeConsumes || item.Edge.Evidence != "worker mail reads queue commands for users.create v1" {
+				t.Errorf("consuming handler edge = %+v, want the consumes edge", item.Edge)
+			}
+		}
+		if !handlerReached {
+			t.Errorf("Impact from message:users.create missing consuming handler; items = %v", itemIDs(impact.Items))
+		}
+	})
+
+	t.Run("impact from message type reaches consuming handlers", func(t *testing.T) {
+		impact, impactErr := index.Impact("dto:users.CreateUser", query.Options{Depth: 3})
+		if impactErr != nil {
+			t.Fatalf("Impact: %v", impactErr)
+		}
+		got := stringSet(itemIDs(impact.Items))
+		for _, want := range []string{
+			"handler:example.com/shop/users.CreateUserHandler",
+			"handler:example.com/shop/users.OnUserChanged",
+			"handler:example.com/shop/users.AuditUserChanged",
+		} {
+			if _, ok := got[want]; !ok {
+				t.Errorf("Impact from dto:users.CreateUser missing consumer %s; items = %v", want, itemIDs(impact.Items))
+			}
 		}
 	})
 
@@ -324,6 +392,32 @@ func TestStaffettaMessageFlow(t *testing.T) {
 		}
 		if !report.ShouldFail() {
 			t.Error("ShouldFail = false, want true for unsuppressed findings")
+		}
+	})
+
+	t.Run("message-handler counts only handles, not consumes", func(t *testing.T) {
+		filtered := intelligence.Graph{
+			Nodes: merged.Graph.Nodes,
+			Edges: make([]intelligence.Edge, 0, len(merged.Graph.Edges)),
+		}
+		for _, edge := range merged.Graph.Edges {
+			if edge.Kind == intelligence.EdgeHandles && edge.From == "event:users.changed" {
+				continue
+			}
+			filtered.Edges = append(filtered.Edges, edge)
+		}
+		filtered = withoutNodes(t, filtered, "message:users.audit", "event:users.expired")
+		consumeOnlySnapshot := buildSnapshot(t, filtered, intelligence.SnapshotMetadata{})
+		report, checkErr := rules.Check(consumeOnlySnapshot, messageConfig, query.Coverage{Complete: true})
+		if checkErr != nil {
+			t.Fatalf("Check: %v", checkErr)
+		}
+		result := staffettaRule(t, report, "message-handler")
+		if result.Status != rules.StatusViolation {
+			t.Fatalf("status = %q, want violation when only consumes edges remain", result.Status)
+		}
+		if len(result.Findings) != 1 || result.Findings[0].Package != "event:users.changed" {
+			t.Errorf("findings = %+v, want only event:users.changed", result.Findings)
 		}
 	})
 

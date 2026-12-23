@@ -4,7 +4,8 @@
 - **Date:** 2026-12-22
 - **Deciders:** Phillarmonic Software
 - **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`,
-  extended by the 2026-12-22 amendments for v0.4.0 and v0.5.0
+  extended by the 2026-12-22 amendments for v0.4.0, v0.5.0 and v0.6.0; the
+  v0.6.0 amendment is **Proposed**
 - **Sources:** [ADR 0001](0001-public-contract.md), the component descriptor
   packages
 
@@ -401,7 +402,8 @@ fields that make a query weaker are listed in the review results.
   constructor injection remain explicitly incomplete until their producers
   export more; `http` routes carry handler, DTO and permission nodes with
   their declared edges, and `staffetta` messages and events carry declared
-  handler, DTO and publisher edges but no `consumes` edges yet.
+  handler, DTO, publisher and consumer edges; worker `consumes` edges arrived
+  in v0.6.0.
 
 ## Amendments
 
@@ -457,13 +459,13 @@ component.
   records one error.
 - **Message vocabulary.** The document emits `message`, `event`,
   `handler`, `DTO` and `symbol` nodes and declared `handles`, `accepts`,
-  `returns` and `publishes` edges. Message versions are not part of node IDs;
+  `returns`, `publishes` and, since the v0.6.0 amendment below, `consumes`
+  edges. Message versions are not part of node IDs;
   they appear in edge evidence such as `internal/users/bus.go:12 registers
   users.create v1`. Only message and event nodes carry a source span, and only
   when the producer recorded an origin. Anonymous handlers still get a
   `handler:anonymous/<message>/<number>` node; shared types, handlers and
-  publishers are one node each and repeated edges collapse to one. No
-  `consumes` edges are exported yet.
+  publishers are one node each and repeated edges collapse to one.
 - **Symbol spellings merge.** A `symbol:` node from the `staffetta` export
   carries the full `import/path.Func` spelling while the analyzer writes the
   short `Func` or `Receiver.Method` name for the same ID. `Merge` treats the
@@ -476,12 +478,38 @@ component.
   handler reaches its message and that message's publishers through `Impact`.
   A publisher is a `symbol:` node and shares its ID with the analyzed symbol.
   A `dto:` type shared with an `http` route reaches both the route and the
-  message. `MessageTopology` lists publishers and handlers from the declared
-  edges and leaves consumers empty until workers export them.
-  `message-handler` passes when every message and event node has a connected
-  `handles` edge and coverage is complete, reports a declared message with no
-  handler, and also reports an event with no subscriber; an intentional one is
-  recorded as a suppression with a reason.
-- **Known limit.** There are no `consumes` edges until the worker handoff, so
-  message consumers stay empty and the topology does not claim any worker
-  subscription.
+  message. `MessageTopology` lists publishers, handlers and consumers from the
+  declared edges; consumers come from worker `consumes` edges as recorded in
+  the v0.6.0 amendment below. `message-handler` passes when every message and
+  event node has a connected `handles` edge and coverage is complete, reports a
+  declared message with no handler, and also reports an event with no
+  subscriber; an intentional one is recorded as a suppression with a reason.
+- **Worker consumer edges.** The v0.6.0 amendment below adds declared
+  `consumes` edges from workers; the loader, queries and rules did not change.
+
+### 2026-12-22 — staffetta worker consumers (Proposed)
+
+This amendment extends the accepted staffetta amendment above for v0.6.0 and
+changes no loader, query or rule code.
+
+- **Worker consumer edges.** The staffetta descriptor now emits a declared
+  `consumes` edge from each handler of a message on a worker's queue to that
+  message or event, with evidence such as `worker mail reads queue emails for
+  users.create v1`. The existing `handles` edge remains. There is no worker or
+  queue node; worker and queue names live in the evidence. A message with a
+  queue but no worker still has no `consumes` edge.
+- **Topology consumers.** `MessageTopology` lists consumers from connected
+  `consumes` edges in either direction, each with its discovering edge and
+  evidence, just as it lists publishers and handlers. A graph without
+  `consumes` edges, including a v0.5.0 document, still loads and simply has
+  no consumers.
+- **Impact.** Because the edge goes from the consuming handler to the message
+  or event, `Impact` of a message or of its type reaches the consuming
+  handlers through incoming `consumes` edges.
+- **message-handler stays on handles.** Only a connected `handles` edge
+  satisfies `message-handler`; a `consumes` edge alone does not count as a
+  handler. The rule and query code are unchanged.
+- **Golden fixture and compatibility.** The copied staffetta golden fixture
+  gains a queued command, a queued event with two subscribers, a worker and
+  their `consumes` edges. The previous v0.5.0 fixture is kept as a legacy test
+  and still loads with its 11 nodes and 12 edges.

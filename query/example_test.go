@@ -130,12 +130,14 @@ func ExampleIndex_MessageTopology() {
 		Nodes: []intelligence.Node{
 			exampleNode("message:users.create", intelligence.NodeMessage, "users.create"),
 			exampleNode("handler:example.com/shop/users.CreateUser", intelligence.NodeHandler, "example.com/shop/users.CreateUser"),
+			exampleNode("handler:example.com/shop/users.NotifyUserCreated", intelligence.NodeHandler, "example.com/shop/users.NotifyUserCreated"),
 			exampleNode("symbol:example.com/shop/users.PublishUserCreated", intelligence.NodeSymbol, "PublishUserCreated"),
 			exampleNode("dto:users.CreateUser", intelligence.NodeDTO, "users.CreateUser"),
 		},
 		Edges: []intelligence.Edge{
 			exampleEdge("message:users.create", intelligence.EdgeHandles, "handler:example.com/shop/users.CreateUser", "users/bus.go:12 registers users.create v1"),
 			exampleEdge("message:users.create", intelligence.EdgeAccepts, "dto:users.CreateUser", "users/bus.go:12 registers users.create v1"),
+			exampleEdge("handler:example.com/shop/users.NotifyUserCreated", intelligence.EdgeConsumes, "message:users.create", "worker mail reads queue emails for users.create v1"),
 			exampleEdge("symbol:example.com/shop/users.PublishUserCreated", intelligence.EdgePublishes, "message:users.create", "users/bus.go:14 registers users.create v1"),
 		},
 	}
@@ -157,13 +159,15 @@ func ExampleIndex_MessageTopology() {
 		for _, item := range entry.Handlers {
 			fmt.Println("handler:", item.Node.ID)
 		}
-		fmt.Println("consumers:", len(entry.Consumers))
+		for _, item := range entry.Consumers {
+			fmt.Println("consumer:", item.Node.ID, item.Edge.Evidence)
+		}
 	}
 	// Output:
 	// message: message:users.create
 	// publisher: symbol:example.com/shop/users.PublishUserCreated
 	// handler: handler:example.com/shop/users.CreateUser
-	// consumers: 0
+	// consumer: handler:example.com/shop/users.NotifyUserCreated worker mail reads queue emails for users.create v1
 }
 
 func ExampleIndex_AffectedTests() {

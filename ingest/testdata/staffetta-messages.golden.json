@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "revision": "3fe0a82edf5f53f5ca9037ec43e545990d9ee4f8e40f025d62934bdc7cb235fa",
+  "revision": "33fd4426a8bfaca719f361cfc31ea54d679b55f6ca356bad0cd88ac6e4611790",
   "nodes": [
     {
       "id": "dto:descriptor_test.user",
@@ -167,6 +167,27 @@
       "to": "handler:example.com/app/users.OnUserChangedB",
       "confidence": "declared",
       "evidence": "internal/users/bus.go:24 registers users.changed v2"
+    },
+    {
+      "from": "handler:example.com/app/users.Create",
+      "kind": "consumes",
+      "to": "message:users.create",
+      "confidence": "declared",
+      "evidence": "worker mail reads queue commands for users.create v1"
+    },
+    {
+      "from": "handler:example.com/app/users.OnUserChangedA",
+      "kind": "consumes",
+      "to": "event:users.changed",
+      "confidence": "declared",
+      "evidence": "worker mail reads queue events for users.changed v2"
+    },
+    {
+      "from": "handler:example.com/app/users.OnUserChangedB",
+      "kind": "consumes",
+      "to": "event:users.changed",
+      "confidence": "declared",
+      "evidence": "worker mail reads queue events for users.changed v2"
     },
     {
       "from": "message:orders.cancel",
