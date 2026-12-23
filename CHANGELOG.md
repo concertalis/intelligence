@@ -4,7 +4,7 @@ All notable changes to Intelligence are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
-## [0.6.0] - 2026-12-22
+## [0.6.0] - 2026-12-23
 
 ### Added
 
@@ -25,7 +25,7 @@ to [Semantic Versioning](https://semver.org/).
 - Staffetta ingestion documentation and the ADR now include declared
   `consumes` edges from workers. Message topology lists consumers when those
   edges exist; a graph without them has no consumers to show.
-- The staffetta worker consumer design is recorded as a dated, proposed
+- The staffetta worker consumer design is recorded as a dated, accepted
   amendment to [ADR 0002](docs/adr/0002-ingestion-queries-and-rules.md). The
   loader, query and rule code are unchanged.
 

@@ -5,7 +5,7 @@
 - **Deciders:** Phillarmonic Software
 - **Scope:** the v0.3.0 public API of `github.com/concertalis/intelligence`,
   extended by the 2026-12-22 amendments for v0.4.0, v0.5.0 and v0.6.0; the
-  v0.6.0 amendment is **Proposed**
+  v0.6.0 amendment was accepted on 2026-12-23
 - **Sources:** [ADR 0001](0001-public-contract.md), the component descriptor
   packages
 
@@ -487,7 +487,7 @@ component.
 - **Worker consumer edges.** The v0.6.0 amendment below adds declared
   `consumes` edges from workers; the loader, queries and rules did not change.
 
-### 2026-12-22 — staffetta worker consumers (Proposed)
+### 2026-12-22 — staffetta worker consumers (accepted 2026-12-23)
 
 This amendment extends the accepted staffetta amendment above for v0.6.0 and
 changes no loader, query or rule code.
