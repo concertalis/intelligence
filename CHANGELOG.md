@@ -4,6 +4,31 @@ All notable changes to Intelligence are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/).
 
+## [0.6.0] - 2026-12-22
+
+### Added
+
+- The copied staffetta golden fixture now carries worker `consumes` edges from
+  handlers to messages and events, with the worker and queue in the evidence,
+  and the sibling comparison still passes. The previous v0.5.0 fixture is kept
+  as `ingest/testdata/staffetta-v0.5.0-messages.json` and a test confirms
+  documents without `consumes` edges still load.
+- The end-to-end staffetta test checks `MessageTopology` consumers with their
+  discovering edge and evidence, `Impact` of a message and of its shared type
+  reaching the consuming handlers, and that `message-handler` still counts
+  only `handles` edges: a message with only a `consumes` edge is still a
+  violation.
+- `query.ExampleIndex_MessageTopology` shows a consumer with its evidence.
+
+### Changed
+
+- Staffetta ingestion documentation and the ADR now include declared
+  `consumes` edges from workers. Message topology lists consumers when those
+  edges exist; a graph without them has no consumers to show.
+- The staffetta worker consumer design is recorded as a dated, proposed
+  amendment to [ADR 0002](docs/adr/0002-ingestion-queries-and-rules.md). The
+  loader, query and rule code are unchanged.
+
 ## [0.5.0] - 2026-12-22
 
 ### Added

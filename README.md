@@ -8,7 +8,7 @@ package analyzer.
 
 ## Status
 
-v0.5.0 implements the graph library, descriptor ingestion, bounded queries and
+v0.6.0 implements the graph library, descriptor ingestion, bounded queries and
 architecture rules:
 
 - **Vocabulary and validation.** The twenty-six node kinds, twenty edge kinds,
@@ -24,8 +24,10 @@ architecture rules:
   `handler` and `permission` nodes and declared route edges and the older
   array of route nodes. It reads the `staffetta` graph object with `message`,
   `event`, `handler`, `DTO` and `symbol` nodes and declared `handles`,
-  `accepts`, `returns` and `publishes` edges; there are no `consumes` edges
-  yet. `ingest.Merge` combines graphs with deterministic conflict winners and
+  `accepts`, `returns`, `publishes` and `consumes` edges. A `consumes` edge
+  goes from a handler to the message or event its worker reads and carries the
+  worker and queue in its evidence; documents without `consumes` edges still
+  load. `ingest.Merge` combines graphs with deterministic conflict winners and
   adds declared constructor-to-symbol and handler-to-symbol references and
   inferred package-declaration links only where the evidence is unambiguous.
   It also accepts the full and short spellings of one `symbol:` node without
@@ -61,8 +63,9 @@ architecture rules:
   report, unmatched suppressions become warnings, incomplete coverage never
   passes, a rule with nothing to check is unknown and `Report.ShouldFail`
   fails only for an unsuppressed violation. Message topology lists the
-  publishers and handlers connected to each `staffetta` message or event and
-  leaves consumers empty until `consumes` edges exist.
+  publishers, handlers and consumers connected to each `staffetta` message or
+  event, with the discovering edge and evidence; consumers come from worker
+  `consumes` edges, and `message-handler` still counts only `handles` edges.
 - **Conformance checks and examples.** The importable `conformance` package
   checks a graph produced by an extractor, and checked examples run as tests
   for the graph API, `analyze`, `ingest.Load`, `query.Index.Impact`,
@@ -158,8 +161,8 @@ architecture:
 ## What it does not do
 
 There is no command line tool, stored index, server or incremental analysis.
-There are no `consumes` edges yet: workers will export them, so message
-topology lists publishers and handlers and leaves consumers empty until then.
+Message topology lists consumers only when the graph carries worker
+`consumes` edges; a graph without them has no consumers to show.
 `global-service` and `constructor-injection` are always unknown because the
 graph cannot prove them. A `route-security` pass means every route declares a permission; it does
 not prove that anything enforces it. A route with neither a `handles` nor an
